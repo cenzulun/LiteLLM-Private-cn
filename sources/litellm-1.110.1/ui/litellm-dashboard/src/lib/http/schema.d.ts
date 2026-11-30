@@ -30327,12 +30327,36 @@ export interface components {
             /** Target */
             target: string;
         };
+        /** CanvasLayout */
+        CanvasLayout: {
+            /**
+             * @default {
+             *       "x": 230,
+             *       "y": 60
+             *     }
+             */
+            balance: components["schemas"]["CanvasPosition"];
+            /**
+             * @default {
+             *       "x": 25,
+             *       "y": 65
+             *     }
+             */
+            entry: components["schemas"]["CanvasPosition"];
+        };
         /** CanvasNode */
         CanvasNode: {
             /** Id */
             id: string;
             /** Model */
             model: string;
+            /** X */
+            x: number;
+            /** Y */
+            y: number;
+        };
+        /** CanvasPosition */
+        CanvasPosition: {
             /** X */
             x: number;
             /** Y */
@@ -46911,6 +46935,7 @@ export interface components {
         RouteCanvas: {
             /** Edges */
             edges: components["schemas"]["CanvasEdge"][];
+            layout?: components["schemas"]["CanvasLayout"] | null;
             /** Nodes */
             nodes: components["schemas"]["CanvasNode"][];
         };

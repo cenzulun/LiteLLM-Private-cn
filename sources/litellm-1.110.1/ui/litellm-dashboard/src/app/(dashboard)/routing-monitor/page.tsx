@@ -11,7 +11,6 @@ import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { createApiClient } from "@/lib/http/client";
 import LoadingScreen from "@/components/common_components/LoadingScreen";
-import MonitorConfiguration from "@/components/MonitorConfiguration";
 import RouteCanvas from "@/components/routing_canvas/RouteCanvas";
 import LocalRoutingActivity from "@/components/routing_monitor/LocalRoutingActivity";
 import RoutingTrend from "@/components/routing_monitor/RoutingTrend";
@@ -138,23 +137,17 @@ export default function RoutingMonitor() {
   })();
   return (
     <Page>
-      <MonitorConfiguration
-        accessToken={accessToken}
-        userRole={isViewOnly ? "Admin Viewer" : userRole}
-        title="智能路由与负载均衡"
-        refreshing={dashboard.isFetching || state.isFetching}
-        onRefresh={() => {
-          void dashboard.refetch();
-          void state.refetch();
-        }}
-      >
+      <div className="flex flex-wrap items-center gap-2" aria-label="路由操作栏">
         <Link
           className="inline-flex h-9 items-center rounded-md border px-3 text-sm hover:underline focus-visible:outline-2 focus-visible:outline-ring"
           href="/ui/router-settings/"
         >
           调整路由策略
         </Link>
-      </MonitorConfiguration>
+        <Button variant="outline" disabled={dashboard.isFetching || state.isFetching} onClick={() => {
+          void dashboard.refetch(); void state.refetch();
+        }}>刷新</Button>
+      </div>
       <Tabs value={filter.view} onValueChange={(value) => void setFilter({ view: value as "observe" | "design" })}>
         <TabsList>
           <TabsTrigger value="observe">运行态势</TabsTrigger>

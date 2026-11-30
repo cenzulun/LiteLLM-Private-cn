@@ -21,10 +21,23 @@ class CanvasEdge(BaseModel):
     kind: Literal["fallback", "context"] = "fallback"
 
 
+class CanvasPosition(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    x: float = Field(ge=0, le=3000, allow_inf_nan=False)
+    y: float = Field(ge=0, le=3000, allow_inf_nan=False)
+
+
+class CanvasLayout(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    entry: CanvasPosition = CanvasPosition(x=25, y=65)
+    balance: CanvasPosition = CanvasPosition(x=230, y=60)
+
+
 class RouteCanvas(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     nodes: list[CanvasNode] = Field(max_length=200)
     edges: list[CanvasEdge] = Field(max_length=400)
+    layout: CanvasLayout | None = None
 
     @model_validator(mode="after")
     def valid_graph(self):

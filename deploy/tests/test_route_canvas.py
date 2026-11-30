@@ -10,6 +10,19 @@ from realai_private.routing_telemetry import EventJournal
 
 
 class RouteCanvasTests(unittest.TestCase):
+    def test_layout_positions_survive_serialization_without_changing_routes(self):
+        original = self.graph([{"source": "Qwen", "target": "GLM"}])
+        document = original.model_dump()
+        document['layout'] = {'entry': {'x': 110, 'y': 250}, 'balance': {'x': 300, 'y': 300}}
+        moved = RouteCanvas.model_validate(document)
+        restored = RouteCanvas.model_validate_json(moved.model_dump_json())
+        self.assertEqual(restored.layout.entry.x, 110)
+        self.assertEqual(restored.layout.balance.y, 300)
+        self.assertEqual(restored.mappings('fallback'), original.mappings('fallback'))
+        document['layout']['entry']['x'] = float('inf')
+        with self.assertRaises(ValidationError):
+            RouteCanvas.model_validate(document)
+
     def graph(self, edges):
         return RouteCanvas.model_validate({"nodes": [
             {"id": name, "model": name, "x": 10, "y": index * 200}

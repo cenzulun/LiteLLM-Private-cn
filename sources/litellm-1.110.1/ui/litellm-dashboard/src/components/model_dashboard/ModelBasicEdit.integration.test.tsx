@@ -25,7 +25,7 @@ it("保存模型地址及名称，留空的密钥不会覆盖原凭据", async (
     litellm_params: { model: "openai/Qwen", api_base: "http://engine.internal:8000/v1", api_key: "********" },
   } as ModelData;
   renderWithProviders(<ModelBasicEdit model={model} />);
-  fireEvent.click(screen.getByRole("button", { name: "修改", exact: true }));
+  fireEvent.click(screen.getByRole("button", { name: "修改模型", exact: true }));
   fireEvent.change(screen.getByLabelText("服务地址"), { target: { value: "http://148.1.2.3:8000/v1" } });
   fireEvent.change(screen.getByLabelText("对外模型名称"), { target: { value: "Qwen-新名称" } });
   fireEvent.click(screen.getByRole("button", { name: "保存修改", exact: true }));

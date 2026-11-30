@@ -234,7 +234,7 @@ def route_configuration_router():
         if payload.revision != revision:
             raise HTTPException(409, "配置已被其他管理员修改，请重新加载后编辑")
         settings = parse_document(payload.yaml_text)
-        value = {"revision": revision + 1, "settings": settings.model_dump(), "canvas": payload.canvas.model_dump() if payload.canvas else None,
+        value = {"revision": revision + 1, "settings": settings.model_dump(), "canvas": payload.canvas.model_dump(exclude_none=True) if payload.canvas else None,
                  "previous": old["settings"] if old else baseline_settings().model_dump(), "previous_canvas": old.get("canvas") if old else None,
                  "updated_by": actor.user_id, "updated_at": int(time.time())}
         if not await repository.set_param_if_revision(CONFIG_KEY, value, revision):

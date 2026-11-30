@@ -336,7 +336,6 @@ function ModelRowActions({
 
   return (
     <div className="flex items-center justify-end gap-1.5">
-      <ModelBasicEdit model={model} changed={onModelChanged} />
       <span className="flex w-8 shrink-0 items-center justify-center">
         {isPausing ? (
           <Loader2
@@ -369,6 +368,7 @@ function ModelRowActions({
           />
         )}
       </span>
+      <ModelBasicEdit model={model} changed={onModelChanged} />
       <CellTooltip
         content={deleteTooltip}
         trigger={
@@ -565,8 +565,8 @@ export const getModelsTableColumns = (
     enableSorting: false,
     enableHiding: false,
     enableResizing: false,
-    size: 190,
-    minSize: 190,
+    size: 138,
+    minSize: 138,
     cell: ({ row }) => (
       <ModelRowActions
         model={row.original}

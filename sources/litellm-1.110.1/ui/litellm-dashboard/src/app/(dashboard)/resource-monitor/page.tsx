@@ -8,7 +8,6 @@ import { createApiClient } from "@/lib/http/client";
 import LoadingScreen from "@/components/common_components/LoadingScreen";
 import MetricHistory from "@/components/MetricHistory";
 import DirectMetricsPanel from "@/components/direct_monitor/DirectMetricsPanel";
-import MonitorConfiguration from "@/components/MonitorConfiguration";
 type Metric = {
   key: string;
   label: string;
@@ -109,14 +108,13 @@ export default function ResourceMonitor() {
   const metrics = query.data?.metrics.filter((metric) => keys.has(metric.key)) ?? [];
   return (
     <Page>
-      <MonitorConfiguration
+      <DirectMetricsPanel
         accessToken={accessToken}
         userRole={isViewOnly ? "Admin Viewer" : userRole}
-        title="引擎与昇腾资源"
+        mode="resources"
         onRefresh={() => void query.refetch()}
         refreshing={query.isFetching}
       />
-      <DirectMetricsPanel accessToken={accessToken} mode="resources" />
       {(() => {
         if (query.isPending) {
           return <p>正在加载资源状态…</p>;

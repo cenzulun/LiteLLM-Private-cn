@@ -9,8 +9,18 @@ import { isProxyAdminRole } from "@/utils/roles";
 import type { RoutingInstance } from "@/components/routing_monitor/types";
 import { strategies } from "@/components/routing_monitor/types";
 import GraphEditor from "./GraphEditor";
+import ConnectionControls from "./ConnectionControls";
 import PressureRouting from "./PressureRouting";
-import { compileGraph, defaults, graphFromSettings, nextNodePosition, type Configuration, type Graph, type RouteSettings } from "./graph";
+import {
+  compileGraph,
+  defaults,
+  graphFromSettings,
+  nextNodePosition,
+  type Configuration,
+  type Graph,
+  type GraphEdge,
+  type RouteSettings,
+} from "./graph";
 const client = createApiClient({ getBaseUrl: () => getProxyBaseUrl() ?? "" });
 type Draft = { graph: Graph; settings: RouteSettings; revision: number };
 export default function RouteCanvas({
@@ -30,6 +40,7 @@ export default function RouteCanvas({
   const [message, setMessage] = useState("");
   const [failed, setFailed] = useState(false);
   const [model, setModel] = useState("");
+  const [kind, setKind] = useState<GraphEdge["kind"]>("fallback");
   const [editor, setEditor] = useState<"canvas" | "code">("canvas");
   const [code, setCode] = useState<string | null>(null);
   const [codePending, setCodePending] = useState(false);
@@ -157,6 +168,7 @@ export default function RouteCanvas({
       const next = graphFromSettings(result.settings, models);
       const positioned = {
         ...next,
+        layout: graph.layout,
         nodes: next.nodes.map((node) => ({
           ...node,
           ...Object.fromEntries(
@@ -198,7 +210,7 @@ export default function RouteCanvas({
           高级配置文件编辑
         </Button>
       </div>
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center justify-end gap-2" aria-label="编排发布操作">
         <Button variant="outline" disabled={!editable || busy} onClick={() => void publish("preview")}>
           校验编排
         </Button>
@@ -284,6 +296,13 @@ export default function RouteCanvas({
                       )}
                     </select>
                   </label>
+                  <ConnectionControls
+                    graph={graph}
+                    change={(value) => change({ graph: value })}
+                    editable={editable && !busy}
+                    kind={kind}
+                    setKind={setKind}
+                  />
                   <p className="text-xs leading-5 text-muted-foreground">{descriptions[settings.routing_strategy]}</p>
                   <div className="grid grid-cols-2 gap-3">
                     {numbers.map((field) => (
@@ -316,46 +335,44 @@ export default function RouteCanvas({
                     按权重处理故障切换
                   </label>
                   <div className="space-y-3 border-t pt-4">
-                    <label className="grid gap-2 text-sm">
-                      添加模型节点
-                      <select
-                        className="monitor-select w-full"
-                        disabled={!editable || busy || !available.length}
-                        value={selected}
-                        onChange={(event) => setModel(event.target.value)}
-                      >
-                        {!available.length && <option value="">全部已接入模型均在画布中</option>}
-                        {available.map((name) => (
-                          <option key={name}>{name}</option>
-                        ))}
-                      </select>
-                    </label>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={!editable || busy || !selected}
-                      onClick={() =>
-                        change({
-                          graph: {
-                            ...graph,
-                            nodes: [
-                              ...graph.nodes,
-                              {
-                                id: globalThis.crypto?.randomUUID?.() ?? `node-${Date.now()}`,
-                                model: selected,
-                                ...nextNodePosition(graph),
+                    {available.length > 0 && (
+                      <>
+                        <label className="grid gap-2 text-sm">
+                          添加模型节点
+                          <select
+                            className="monitor-select w-full"
+                            disabled={!editable || busy || !available.length}
+                            value={selected}
+                            onChange={(event) => setModel(event.target.value)}
+                          >
+                            {available.map((name) => (
+                              <option key={name}>{name}</option>
+                            ))}
+                          </select>
+                        </label>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={!editable || busy || !selected}
+                          onClick={() =>
+                            change({
+                              graph: {
+                                ...graph,
+                                nodes: [
+                                  ...graph.nodes,
+                                  {
+                                    id: globalThis.crypto?.randomUUID?.() ?? `node-${Date.now()}`,
+                                    model: selected,
+                                    ...nextNodePosition(graph),
+                                  },
+                                ],
                               },
-                            ],
-                          },
-                        })
-                      }
-                    >
-                      新增模型节点
-                    </Button>
-                    {!available.length && (
-                      <p className="text-xs text-muted-foreground">
-                        已接入模型均已加入。可移除画布节点后重新添加，或先接入新的模型服务。
-                      </p>
+                            })
+                          }
+                        >
+                          新增模型节点
+                        </Button>
+                      </>
                     )}
                     <Button
                       variant="ghost"
@@ -378,6 +395,7 @@ export default function RouteCanvas({
                   editable={editable && !busy}
                   strategy={settings.routing_strategy}
                   instances={instances}
+                  kind={kind}
                 />
               </div>
             )}

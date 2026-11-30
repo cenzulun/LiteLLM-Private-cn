@@ -145,7 +145,7 @@ export default function MotorModule() {
   if (auth.isLoading || !auth.isAuthorized) return <LoadingScreen />;
   return (
     <Page>
-      {!readOnly && <div className="flex justify-end"><Button variant="outline" onClick={startCreating}>新增连接</Button></div>}
+      {!readOnly && <div className="flex justify-start"><Button variant="outline" onClick={startCreating}>新增连接</Button></div>}
 
       {list.error && (
         <p role="alert" className="mb-5 text-sm text-destructive">

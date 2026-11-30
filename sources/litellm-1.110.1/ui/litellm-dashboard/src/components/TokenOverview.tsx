@@ -29,8 +29,7 @@ export default function TokenOverview({ compact = false }: { compact?: boolean }
   const totals = usage.totals;
   return (
     <div className="space-y-4" aria-label={compact ? "令牌用量统计" : "模型运行总览"}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-sm text-muted-foreground">最近七天</span>
+      <div className="flex flex-wrap items-center justify-start gap-3">
         <div className="flex flex-wrap gap-2">
           <Button
             variant="outline"
@@ -43,6 +42,7 @@ export default function TokenOverview({ compact = false }: { compact?: boolean }
           </Button>
           <Button render={<a href={uiHref("models-and-endpoints")} />}>管理模型与部署</Button>
         </div>
+        <span className="text-sm text-muted-foreground">最近七天</span>
       </div>
       {(usage.failed || inventory.isError) && (
         <p role="alert" className="text-sm text-destructive">
@@ -81,10 +81,6 @@ export default function TokenOverview({ compact = false }: { compact?: boolean }
           查看单次调用日志
         </a>
       </div>
-      <details className="text-xs text-muted-foreground">
-        <summary className="cursor-pointer">统计口径</summary>
-        <p className="mt-2">令牌统计以模型响应中的实际用量为准，上游未返回用量的请求不计入完整令牌统计。</p>
-      </details>
     </div>
   );
 }

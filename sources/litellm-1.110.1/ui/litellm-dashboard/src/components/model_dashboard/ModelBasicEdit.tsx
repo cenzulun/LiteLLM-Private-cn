@@ -1,5 +1,6 @@
 "use client";
 import { useState } from "react";
+import { Pencil } from "lucide-react";
 import useAuthorized from "@/app/(dashboard)/hooks/useAuthorized";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
@@ -60,8 +61,8 @@ export default function ModelBasicEdit({ model, changed }: { model: ModelData; c
   };
   return (
     <>
-      <Button size="sm" variant="outline" disabled={!editable} onClick={openEditor}>
-        修改
+      <Button size="icon-sm" variant="ghost" aria-label="修改模型" title="修改模型" disabled={!editable} onClick={openEditor}>
+        <Pencil className="size-4" />
       </Button>
       <Dialog
         open={open}

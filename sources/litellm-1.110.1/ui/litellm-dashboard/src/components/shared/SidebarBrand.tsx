@@ -31,8 +31,8 @@ export function SidebarBrand({
       <div className="flex items-center justify-between gap-2 group-data-[collapsed=true]/sidebar:flex-col group-data-[collapsed=true]/sidebar:gap-1">
         <div className="flex min-w-0 items-center gap-2">
           <Link href={homeHref} onClick={onHomeClick} className="flex min-w-0 items-center gap-2" aria-label={homeLabel}>
-            <img src={logoSrc} alt={productNames.liteLLM} className="size-7" />
-            {!collapsed && <span className="text-xs font-semibold leading-5">AI大模型<br />智能网关平台</span>}
+            <img src={logoSrc} alt={productNames.liteLLM} className="size-7 shrink-0" />
+            {!collapsed && <span className="whitespace-nowrap text-xs font-semibold leading-5">AI大模型智能网关平台</span>}
 
           </Link>
         </div>

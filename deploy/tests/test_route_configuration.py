@@ -86,6 +86,17 @@ class RouteConfigurationTests(unittest.TestCase):
         self.assertEqual(self.client.post("/private/routing/preview", json=payload).status_code, 422)
         self.assertIsNone(self.repository.value)
 
+    def test_moved_entry_and_balance_survive_save_read_and_rollback(self):
+        payload = self.payload()
+        payload['canvas'] = {'nodes': [{'id': 'qwen', 'model': 'Qwen-Test', 'x': 600, 'y': 200}],
+                             'edges': [], 'layout': {'entry': {'x': 30, 'y': 300}, 'balance': {'x': 300, 'y': 400}}}
+        self.assertEqual(self.client.put('/private/routing/configuration', json=payload).status_code, 200)
+        saved = self.client.get('/private/routing/configuration').json()
+        self.assertEqual(saved['canvas'], payload['canvas'])
+        self.assertEqual(self.client.put('/private/routing/configuration', json=self.payload(revision=1)).status_code, 200)
+        self.assertEqual(self.client.post('/private/routing/rollback', json=self.payload(revision=2)).status_code, 200)
+        self.assertEqual(self.repository.value['canvas'], payload['canvas'])
+
     def test_published_canvas_drives_actual_fallback_without_restarting_router(self):
         active = Router(model_list=[
             {"model_name": "Qwen-Test", "litellm_params": {"model": "openai/qwen", "api_key": "test-only", "mock_response": "primary"}},

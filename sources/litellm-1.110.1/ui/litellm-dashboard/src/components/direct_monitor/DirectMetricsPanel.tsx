@@ -28,10 +28,14 @@ export default function DirectMetricsPanel({
   mode = "inference",
   userRole,
   hideTrends = false,
+  onRefresh,
+  refreshing = false,
 }: {
   accessToken: string | null;
   userRole?: string;
   hideTrends?: boolean;
+  onRefresh?: () => void;
+  refreshing?: boolean;
   mode?: "inference" | "resources" | "overview";
 }) {
   const [selected, setSelected] = useState("");
@@ -108,7 +112,7 @@ export default function DirectMetricsPanel({
     <section className="space-y-4" aria-label="源采集监控面板">
       {(() => {
         const selector = source ? (
-          <div className="flex flex-wrap items-center gap-3">
+          <div className={userRole ? "ml-auto flex max-w-full flex-wrap items-center justify-end gap-3" : "flex flex-wrap items-center gap-3"}>
             <label className="flex max-w-full items-center gap-2 text-sm">
               {mode === "resources" ? "资源实例" : "模型或实例"}
               <select
@@ -128,7 +132,7 @@ export default function DirectMetricsPanel({
                 <summary className="cursor-pointer text-sm text-primary">
                   对比模型（{comparisonSources.length}）
                 </summary>
-                <div className="absolute left-0 top-7 z-floating max-h-72 w-80 space-y-3 overflow-auto rounded-lg border bg-popover p-4 shadow-md">
+                <div className="absolute right-0 top-7 z-floating max-h-72 w-80 space-y-3 overflow-auto rounded-lg border bg-popover p-4 shadow-md">
                   {sources.map((item) => (
                     <label key={item.id} className="flex items-center gap-2 text-sm">
                       <input
@@ -159,8 +163,8 @@ export default function DirectMetricsPanel({
             userRole={userRole}
             title={mode === "resources" ? "引擎与昇腾资源" : "推理监控"}
             trailing={selector}
-            onRefresh={() => void snapshot.refetch()}
-            refreshing={snapshot.isFetching}
+            onRefresh={() => { void snapshot.refetch(); onRefresh?.(); }}
+            refreshing={snapshot.isFetching || refreshing}
           />
         ) : (
           selector
@@ -304,13 +308,6 @@ export default function DirectMetricsPanel({
               ))}
             </section>
           )}
-          <details className="text-xs text-muted-foreground">
-            <summary className="cursor-pointer">统计口径</summary>
-            <p className="mt-2">
-              累计值来自引擎进程，速率与窗口时延由连续采样计算；引擎用量包含所有到达该引擎的请求。此面板不会与
-              Prometheus 数值相加。缺失与过期指标不判为正常，绿色仅用于已配置阈值且未触发告警的指标。
-            </p>
-          </details>
         </>
       )}
     </section>

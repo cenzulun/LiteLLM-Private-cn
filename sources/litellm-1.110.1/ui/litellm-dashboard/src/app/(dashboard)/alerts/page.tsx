@@ -4,7 +4,6 @@ import useAuthorized from "@/app/(dashboard)/hooks/useAuthorized";
 import { getProxyBaseUrl } from "@/components/networking";
 import { createApiClient } from "@/lib/http/client";
 import { Page } from "@/components/shared/Page";
-import { Button } from "@/components/ui/button";
 import LoadingScreen from "@/components/common_components/LoadingScreen";
 import type { Snapshot } from "@/components/direct_monitor/types";
 const client = createApiClient({ getBaseUrl: () => getProxyBaseUrl() ?? "" });
@@ -43,20 +42,9 @@ export default function AlertsPage() {
       }>("/private/monitor/snapshot", { accessToken }),
     refetchInterval: 15000,
   });
-  const refresh = () => {
-    void active.refetch();
-    void history.refetch();
-    void remote.refetch();
-  };
   if (isLoading || !isAuthorized) return <LoadingScreen />;
   return (
     <Page>
-      <div className="flex items-center gap-3">
-        <Button variant="outline" onClick={refresh}>
-          刷新
-        </Button>
-        <span className="text-sm text-muted-foreground">自动汇总已有采集源及监控源，无需重复配置</span>
-      </div>
       <section className="monitor-surface space-y-3 p-4" aria-label="活动告警">
         <h2 className="text-base font-semibold">活动告警</h2>
         {active.isError && <p role="alert">源采集告警读取失败，请刷新。</p>}
