@@ -25,7 +25,7 @@ if validation_path.exists():
         assert release_validation[arch]['served_ui_matches'] is True
         assert release_validation[arch]['architecture'] == arch
     assert release_validation['amd64']['healthy'] is True
-    assert release_validation.get('backend_unchanged_from_verified_version') or release_validation['arm64'].get('current_version_full_service_start_verified') is True
+    assert release_validation['arm64']['runtime_source_matches'] is True
     assert release_validation['description']
 else:
     for name in [f'live-direct-{VERSION}.json', f'live-direct-arm64-{VERSION}.json']:
