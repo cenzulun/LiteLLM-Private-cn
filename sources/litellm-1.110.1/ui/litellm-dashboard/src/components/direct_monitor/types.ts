@@ -2,7 +2,10 @@ export type Source = {
   id: string;
   name: string;
   url: string;
-  kind: "engine" | "npu" | "gateway";
+  kind: "engine" | "npu" | "gpu" | "gateway";
+  ssh_host_key?: string;
+  ssh_auth?: "password" | "key";
+  ssh_credential?: string;
   deployment_id: string;
   model_name: string;
   enabled: boolean;
@@ -15,6 +18,10 @@ export type Source = {
   queue_threshold: number;
   cache_threshold: number;
   latency_threshold: number;
+  npu_utilization_threshold?: number;
+  npu_memory_threshold?: number;
+  npu_temperature_threshold?: number;
+  npu_power_threshold?: number;
   automatic?: boolean;
   inherit_api_key?: boolean;
 };
@@ -25,6 +32,9 @@ export type Status = {
   name: string;
   kind: string;
   deployment_id: string;
+  registered_model?: string | null;
+  selection_models?: string[];
+  sample_identity?: string;
   state: string;
   fresh: boolean;
   sampled_at: number | null;

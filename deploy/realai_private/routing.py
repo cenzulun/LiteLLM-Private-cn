@@ -21,6 +21,8 @@ def _endpoint_labels(deployment: Mapping[str, object]) -> frozenset[str]:
     info = deployment.get("model_info")
     if isinstance(info, Mapping) and info.get("id"):
         values.append("deployment:" + str(info["id"]))
+        if info.get('realai_source_deployment'):
+            values.append('deployment:' + str(info['realai_source_deployment']))
     if isinstance(metadata, Mapping):
         for key in ("route_instance", "instance", "npu_instance", "pod_name", "node"):
             value = metadata.get(key)

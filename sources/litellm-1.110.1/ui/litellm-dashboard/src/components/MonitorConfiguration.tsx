@@ -29,6 +29,7 @@ export default function MonitorConfiguration({
   onRefresh,
   refreshing = false,
   trailing,
+  sourceKind,
 }: {
   accessToken: string | null;
   userRole: string;
@@ -37,6 +38,7 @@ export default function MonitorConfiguration({
   onRefresh?: () => void;
   refreshing?: boolean;
   trailing?: ReactNode;
+  sourceKind?: "engine" | "npu";
 }) {
   const [open, setOpen] = useState(false);
   const [sourceOpen, setSourceOpen] = useState(false);
@@ -147,7 +149,7 @@ export default function MonitorConfiguration({
       >
         {title && <PageHeaderTitle>{title}</PageHeaderTitle>}
         {!title && <h2 className="font-semibold">Prometheus 接入配置</h2>}
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center justify-start gap-2">
           {title && (
             <Button
               variant="outline"
@@ -186,7 +188,7 @@ export default function MonitorConfiguration({
       </div>
       {title && (
         <div id="source-configuration-panel" hidden={!sourceOpen}>
-          <DirectConfiguration accessToken={accessToken} userRole={userRole} externalOpen={sourceOpen} />
+          <DirectConfiguration accessToken={accessToken} userRole={userRole} externalOpen={sourceOpen} sourceKind={sourceKind} />
         </div>
       )}
       {open && (

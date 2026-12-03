@@ -115,7 +115,7 @@ function AgentControlPlaneView() {
   );
 }
 
-const FULL_BLEED_SEGMENTS = new Set(["logs"]);
+const FULL_BLEED_SEGMENTS = new Set<string>();
 
 function DashboardShell({ children }: { children: React.ReactNode }) {
   const { t } = useTranslation();

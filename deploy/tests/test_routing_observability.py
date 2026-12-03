@@ -17,9 +17,25 @@ from fastapi.testclient import TestClient
 from litellm.proxy.auth.user_api_key_auth import user_api_key_auth
 from litellm.types.proxy.auth.user_roles import LitellmUserRoles
 
-from realai_private.routing_telemetry import EventJournal, RoutingTelemetry, RequestTrace, request_trace
+from realai_private.routing_telemetry import EventJournal, RoutingTelemetry, RequestTrace, request_trace, requested_model_name
 from realai_private.routing_dashboard import scoped_expression, ROUTING_METRICS, query_metric, matched_engine_value, runtime_inventory, routing_dashboard_router
 from realai_private.monitor_config import MonitorConfiguration, load_configuration
+
+
+class LineActivityTests(unittest.TestCase):
+    def test_reported_attempts_match_requested_line_even_on_shared_deployment(self):
+        with tempfile.TemporaryDirectory() as directory:
+            journal = EventJournal(Path(directory) / "routing.sqlite3")
+            base = {"model": "Qwen", "deployment": "replica-a", "reason": "configured",
+                    "duration": 0.5, "correlation": "trace", "kind": "initial", "outcome": "success"}
+            journal.write({**base, "requested_model": "line-a"})
+            journal.write({**base, "requested_model": "line-a", "kind": "fallback", "outcome": "failure"})
+            journal.write({**base, "requested_model": "line-b"})
+            journal.write({**base, "requested_model": "Qwen"})
+            rows = journal.line_activity(["line-a"], 60)
+            self.assertEqual(len(rows), 1)
+            self.assertEqual((rows[0]["attempts"], rows[0]["successes"], rows[0]["failures"], rows[0]["fallbacks"]),
+                             (2, 1, 1, 1))
 
 
 class TelemetryIntegrationTests(unittest.IsolatedAsyncioTestCase):
@@ -127,6 +143,41 @@ class TelemetryIntegrationTests(unittest.IsolatedAsyncioTestCase):
         rows,error=await runtime_inventory(self.router)
         self.assertIsNone(error)
         self.assertTrue(all(row['health']=='unknown' for row in rows))
+
+    async def test_line_attempt_is_attributed_to_source_deployment_and_requested_line(self):
+        from litellm.router_api import ChangeSet
+        self.router.apply(ChangeSet(settings={"routing_groups": [{
+            "group_name": "private-line", "models": ["backup"], "routing_strategy": "least-busy",
+        }]}))
+        self.assertEqual(requested_model_name(self.router, "private-line"), "private-line")
+        self.assertEqual(requested_model_name(self.router, "not-a-model"), "未匹配模型")
+        trace = RequestTrace(model="private-line")
+        token = request_trace.set(trace)
+        data = {
+            "model": "openai/backup", "litellm_call_id": "line-attribution",
+            "metadata": {"model_group": "private-line__backup", "model_info": {
+                "id": "realai-line-private-line-backup-backup-id", "realai_source_model": "backup",
+                "realai_source_deployment": "backup-id", "realai_routing_line": "private-line",
+            }},
+        }
+        try:
+            await self.observer.async_pre_call_deployment_hook(data, None)
+            await self.observer.async_post_call_success_deployment_hook(
+                data, SimpleNamespace(usage={"prompt_tokens": 3, "completion_tokens": 4}), None
+            )
+        finally:
+            request_trace.reset(token)
+        event = self.observer.journal.read()[0]
+        self.assertEqual((event["model"], event["deployment"], event["requested_model"]),
+                         ("backup", "backup-id", "private-line"))
+        self.assertEqual(self.registry.get_sample_value("realai_route_tokens_total", {
+            "model": "backup", "deployment": "backup-id", "direction": "output",
+        }), 4)
+        at = event["created_at"]
+        journal = self.observer.journal
+        self.assertEqual(journal.line_activity(("private-line",), 60, (at - 1, at + 1))[0]["attempts"], 1)
+        self.assertEqual(journal.line_activity(("private-line",), 60, (at - 2, at - 1)), [])
+        self.assertEqual(journal.line_activity(("private-line",), 60, (at + 1, at + 2)), [])
 
     async def test_cooldown_remains_visible_with_mapping_cache_values(self):
         from unittest.mock import AsyncMock

@@ -147,7 +147,7 @@ class PrivateDeploymentMiddleware:
             await JSONResponse({"error": {"message": "此模块未在内网版本中启用"}}, status_code=404)(scope, receive, send)
             return
         replay: Receive = receive
-        from realai_private.routing_telemetry import RequestTrace, request_trace, install_observability
+        from realai_private.routing_telemetry import RequestTrace, request_trace, install_observability, requested_model_name
         inference_paths = ("/chat/completions", "/v1/chat/completions", "/embeddings", "/v1/embeddings", "/responses", "/v1/responses", "/completions", "/v1/completions", "/rerank", "/v1/rerank")
         if path in inference_paths and scope.get("method") == "POST":
             from realai_private.key_vault import KeyVault
@@ -177,8 +177,7 @@ class PrivateDeploymentMiddleware:
                             value = json.loads(request_body).get("model")
                             from litellm.proxy import proxy_server
                             active = proxy_server.llm_router
-                            names = {row["model_name"] for row in active.registry().deployments()} if active else set()
-                            trace.model = value if isinstance(value, str) and value in names else "未匹配模型"
+                            trace.model = requested_model_name(active, value)
                         except (ValueError, AttributeError, TypeError):
                             trace.model = "无效请求"
                     if len(request_body) > 65536:

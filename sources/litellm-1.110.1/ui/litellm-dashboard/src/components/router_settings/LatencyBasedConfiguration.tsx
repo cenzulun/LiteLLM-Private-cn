@@ -29,7 +29,7 @@ const LatencyBasedConfiguration: React.FC<LatencyBasedConfigurationProps> = ({
   };
   const paramLabels: Readonly<Record<string, string>> = {
     ttl: "历史样本窗口（秒）", lowest_latency_buffer: "时延容差比例",
-    max_latency_list_size: "时延样本数量上限", ttft_percentile: "首令牌时延分位数",
+    max_latency_list_size: "时延样本数量上限", ttft_percentile: "首Token时延分位数",
   };
 
   return (

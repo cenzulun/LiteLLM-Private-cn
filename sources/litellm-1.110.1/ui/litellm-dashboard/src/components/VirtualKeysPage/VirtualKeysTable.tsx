@@ -19,7 +19,7 @@ import {
 } from "@/components/shared/DataTable";
 import { SearchSelect } from "@/components/shared/SearchSelect";
 import { PageContent } from "@/components/shared/Page";
-import { PageHeader, PageHeaderControls, PageHeaderDescription, PageHeaderTitle } from "@/components/shared/PageHeader";
+import { PageHeader, PageHeaderDescription, PageHeaderTitle } from "@/components/shared/PageHeader";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useDebouncedValue } from "@tanstack/react-pacer/debouncer";
@@ -167,26 +167,40 @@ export function VirtualKeysTable({ headerActions }: VirtualKeysTableProps) {
     }),
     [allTeams, organizations, teamMemberBudgets, setSelectedKeyId, applyUserBudgetToTeamKeys],
   );
+  // Keep the action component type stable while team/organization lookups finish.
+  // Recreating the cell renderer unmounts an open dialog and drops its state.
+  const operationsColumn = useMemo(
+    () => ({
+      id: "operations",
+      header: "操作",
+      enableHiding: false,
+      size: 190,
+      cell: ({ row }: { row: { original: KeyResponse } }) => (
+        <KeyActions item={row.original} changed={() => void refetch()} />
+      ),
+    }),
+    [refetch],
+  );
   const columns = useMemo(
     () => [
       ...getKeyTableColumns(columnDeps, t)
-        .filter((column) => column.id !== "team_alias")
+        .filter((column) => !["team_alias", "team_id"].includes(column.id ?? ""))
         .map((column) => {
-          const widths: Record<string, number> = {key_alias: 340, user: 120, created_at: 110, last_active: 110, models: 180};
-          return column.id && widths[column.id] ? {...column,size:widths[column.id],minSize:column.id === "key_alias"?280:90} : column;
+          const widths: Record<string, number> = {
+            key_alias: 230,
+            token: 140,
+            user: 170,
+            created_at: 130,
+            last_active: 130,
+            models: 180,
+          };
+          return column.id && widths[column.id]
+            ? { ...column, size: widths[column.id], minSize: column.id === "key_alias" ? 190 : 100 }
+            : column;
         }),
-      {
-        id: "operations",
-        header: "操作",
-        enableHiding: false,
-        size: 220,
-        meta: {pinned: "right" as const},
-        cell: ({ row }: { row: { original: KeyResponse } }) => (
-          <KeyActions item={row.original} changed={() => void refetch()} />
-        ),
-      },
+      operationsColumn,
     ],
-    [columnDeps, t, refetch],
+    [columnDeps, t, operationsColumn],
   );
 
   const selectedKeyFromList = useMemo(
@@ -274,7 +288,6 @@ export function VirtualKeysTable({ headerActions }: VirtualKeysTableProps) {
           {t("apiKeys.virtualKeysTable.title")}
         </PageHeaderTitle>
         <PageHeaderDescription>{t("apiKeys.virtualKeysTable.description")}</PageHeaderDescription>
-        {headerActions != null && <PageHeaderControls>{headerActions}</PageHeaderControls>}
       </PageHeader>
       <DataTable
         data={keyList}
@@ -304,6 +317,7 @@ export function VirtualKeysTable({ headerActions }: VirtualKeysTableProps) {
           <>
             <DataTableToolbar
               table={table}
+              leading={headerActions}
               searchValue={searchInput}
               onSearchChange={setSearch}
               searchPlaceholder={t("apiKeys.virtualKeysTable.searchPlaceholder")}

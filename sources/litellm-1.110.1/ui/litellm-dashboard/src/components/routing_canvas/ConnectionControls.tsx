@@ -8,16 +8,18 @@ export default function ConnectionControls({
   editable,
   kind,
   setKind,
+  hideKind = false,
 }: {
   graph: Graph;
   change: (graph: Graph) => void;
   editable: boolean;
   kind: GraphEdge["kind"];
   setKind: (kind: GraphEdge["kind"]) => void;
+  hideKind?: boolean;
 }) {
   return (
     <div className="space-y-3" aria-label="连接设置">
-      <label className="grid gap-2 text-sm font-medium">
+      {!hideKind && <label className="grid gap-2 text-sm font-medium">
         连接类型
         <select
           className="monitor-select w-full"
@@ -28,7 +30,7 @@ export default function ConnectionControls({
           <option value="fallback">调用失败后切换</option>
           <option value="context">上下文超限后切换</option>
         </select>
-      </label>
+      </label>}
       <details className="text-sm">
         <summary className="cursor-pointer text-primary">连接关系与优先级（{graph.edges.length}）</summary>
         <div className="mt-3 max-h-64 space-y-3 overflow-auto">

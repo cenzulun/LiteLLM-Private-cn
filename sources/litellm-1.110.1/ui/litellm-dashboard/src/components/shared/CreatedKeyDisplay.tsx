@@ -13,7 +13,7 @@ interface CreatedKeyDisplayProps {
 
 export const buildAgentInstructions = (baseUrl: string, apiKey: string): string => {
   const normalizedBaseUrl = baseUrl.replace(/\/+$/, "");
-  const endpointIntroduction = `AI 网关支持通用兼容接口。请使用 Bearer 令牌（Authorization: Bearer ${apiKey}）访问：`;
+  const endpointIntroduction = `AI 网关支持通用兼容接口。请使用 Bearer Token（Authorization: Bearer ${apiKey}）访问：`;
 
   return [
     "使用 AI 网关进行模型推理。",

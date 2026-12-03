@@ -20,6 +20,7 @@ from realai_private.direct_monitor import DirectSource, fingerprint
 from realai_private.direct_store import DirectStore
 from realai_private.report_data import direct_summary, prometheus_summary
 from realai_private.report_render import Analysis, parse_analysis, render_report
+from realai_private.report_generation import generate_analysis, output_limit
 from realai_private.report_store import ReportStore
 from realai_private.reports import ReportRequest, execute, reports_router
 
@@ -125,6 +126,56 @@ class ReportTests(unittest.TestCase):
         self.assertIsNone(result['html'])
         self.assertNotIn('secret-key', result['error'])
 
+    def test_streamed_report_keeps_complete_summary_and_recovers_truncated_details(self):
+        async def stream(content, finish):
+            for text in (content[:30], content[30:]):
+                yield SimpleNamespace(choices=[SimpleNamespace(
+                    delta=SimpleNamespace(content=text, reasoning_content='内部推理不应展示'), finish_reason=None)])
+            yield SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(), finish_reason=finish)])
+
+        overview = '{"summary":"已核对模型调用量","findings":[],"actions":[],"limitations":[],"detail":"未完成'
+        router = SimpleNamespace(acompletion=AsyncMock(side_effect=[
+            stream(overview, 'length'), stream('{"detail":"仍被截断', 'length'),
+            stream('{"detail":"排队和时延由采样记录支持。"}', 'stop'),
+        ]))
+        progress = AsyncMock()
+        metrics = {0: '原始指标', 1: '精简指标', 2: '进一步精简指标'}
+        job = {'id': 'fixture', 'created_by': 'fixture', 'model': 'Qwen'}
+        analysis = asyncio.run(generate_analysis(router, job, '规则', '要求', metrics.__getitem__, 8192, 30, progress))
+        self.assertEqual(analysis.summary, '已核对模型调用量')
+        self.assertEqual(analysis.detail, '排队和时延由采样记录支持。')
+        requests = [item.kwargs for item in router.acompletion.call_args_list]
+        self.assertEqual([item['max_tokens'] for item in requests], [8192, 4096, 2048])
+        self.assertTrue(all(item['stream'] for item in requests))
+        self.assertIn('进一步精简指标', requests[-1]['messages'][1]['content'])
+        self.assertTrue(any('已核对模型调用量' in item.args[1] for item in progress.call_args_list))
+        self.assertNotIn('内部推理', str(progress.call_args_list))
+
+    def test_report_output_ceiling_respects_lower_deployment_limit(self):
+        deployments = [{'model_name': 'Qwen', 'model_info': {'max_output_tokens': 8192}},
+                       {'model_name': 'Qwen', 'litellm_params': {'max_tokens': 4096}}]
+        self.assertEqual(output_limit(deployments, 'Qwen'), 4096)
+        self.assertEqual(output_limit(deployments, 'GLM'), 8192)
+
+    def test_model_400_capacity_message_and_malformed_output_trigger_compact_generation(self):
+        class ModelError(Exception):
+            status_code = 400
+
+        def reply(text):
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=text), finish_reason='stop')])
+
+        router = SimpleNamespace(acompletion=AsyncMock(side_effect=[
+            ModelError('max_model_len; credentials must not appear in a report'),
+            reply('{"summary":"无效结构"}'),
+            reply('{"summary":"运行摘要","findings":[],"actions":[],"limitations":[]}'),
+            reply('{"detail":"已补齐报告详情。"}'),
+        ]))
+        job = {'id': 'fixture', 'created_by': 'fixture', 'model': 'Qwen'}
+        analysis = asyncio.run(generate_analysis(router, job, '规则', '要求', lambda level: str(level), 8192, 30, AsyncMock()))
+        self.assertEqual(analysis.summary, '运行摘要')
+        self.assertEqual(analysis.detail, '已补齐报告详情。')
+        self.assertEqual([call.kwargs['max_tokens'] for call in router.acompletion.call_args_list], [8192, 4096, 2048, 4096])
+
     def test_report_conversation_creates_revision_with_frozen_data_and_keeps_original(self):
         parent = self.create()
         job = self.store.claim()
@@ -192,7 +243,8 @@ class ReportTests(unittest.TestCase):
         response = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps({
             'summary': '数据不足，无法判断负载。', 'findings': [], 'actions': ['继续采集'], 'limitations': ['无历史']
         })))])
-        router = SimpleNamespace(acompletion=AsyncMock(return_value=response))
+        router = SimpleNamespace(acompletion=AsyncMock(return_value=response),
+                                 registry=lambda: SimpleNamespace(deployments=lambda: []))
         with patch('realai_private.reports.collect_facts', new=AsyncMock(return_value=facts)), \
              patch('realai_private.reports.analysis_models', return_value=['Qwen']), \
              patch.object(proxy_server, 'llm_router', router):

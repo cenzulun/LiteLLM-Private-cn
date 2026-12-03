@@ -44,6 +44,23 @@ def values(derived):
 
 
 class DerivationTests(unittest.TestCase):
+    def test_single_hot_device_is_not_hidden_by_average_load(self):
+        from realai_private.direct_monitor import source_alerts
+        text = '\n'.join(f'npu_chip_info_{name}{{npu_id="{device}"}} {value}'
+                         for device, samples in [(0, {'utilization': 99, 'hbm_used_memory': 95, 'hbm_total_memory': 100, 'temperature': 90, 'power': 450}),
+                                                 (1, {'utilization': 1, 'hbm_used_memory': 5, 'hbm_total_memory': 100, 'temperature': 30, 'power': 100})]
+                         for name, value in samples.items()) + '\n'
+        result = derive_metrics(parse_metrics(text))
+        observed = values(result)
+        self.assertEqual(observed['npu_utilization'], 50)
+        self.assertEqual(observed['npu_utilization_max'], 99)
+        self.assertEqual(observed['npu_memory_usage_max'], 95)
+        self.assertEqual(observed['npu_power_max'], 450)
+        source = DirectSource(name='设备告警测试', url='http://148.1.2.3:9400/metrics', kind='npu').model_dump()
+        alerts = source_alerts(source, {'state': 'connected', 'fresh': True, 'metrics': result['metrics']})
+        self.assertEqual(len(alerts), 4)
+        self.assertTrue(any('芯片温度' in alert['summary'] for alert in alerts))
+
     def test_mixed_device_health_codes_are_not_hidden_by_aggregation(self):
         raw = parse_metrics('npu_chip_info_health_status{device="0"} 0\nnpu_chip_info_health_status{device="1"} 1\n')
         result = derive_metrics(raw)
@@ -106,6 +123,23 @@ class DerivationTests(unittest.TestCase):
 
 
 class StoreTests(unittest.TestCase):
+    def test_existing_store_reads_do_not_wait_for_a_collector_write_lock(self):
+        import sqlite3
+        from concurrent.futures import ThreadPoolExecutor
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'monitor.sqlite3'
+            store = DirectStore(str(path))
+            store.claim('source', 'fingerprint', 5, 2)
+            blocker = sqlite3.connect(path)
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                try:
+                    blocker.execute('BEGIN IMMEDIATE')
+                    result = pool.submit(DirectStore(str(path)).state, 'source', 'fingerprint').result(timeout=3)
+                    self.assertEqual(result['source_id'], 'source')
+                finally:
+                    blocker.rollback()
+                    blocker.close()
+
     def test_restart_starts_a_new_window_without_waiting_five_minutes(self):
         with tempfile.TemporaryDirectory() as directory:
             store = DirectStore(str(Path(directory) / 'state.sqlite3'))
@@ -165,6 +199,27 @@ class CollectorTests(unittest.IsolatedAsyncioTestCase):
             response = await router.acompletion(model='Qwen', messages=[{'role': 'user', 'content': 'test'}])
             self.assertEqual(response.choices[0].message.content, 'second')
 
+    async def test_line_clones_keep_pressure_binding_to_original_deployments(self):
+        from litellm import Router
+        from litellm.router_api import ChangeSet
+        from realai_private.route_config import RoutingLine, RouteSettings, line_deployments, line_settings
+        from realai_private.routing import install_metric_routing
+        from realai_private.direct_monitor import collector
+        with patch.object(collector, 'settings', {'sources': [], 'routing_enabled': True}):
+            router = Router(model_list=[
+                {'model_name': 'Qwen', 'litellm_params': {'model': 'openai/Qwen', 'api_base': f'http://127.0.0.1:{port}/v1', 'api_key': 'test', 'mock_response': response}, 'model_info': {'id': identifier}}
+                for identifier, port, response in [('a', 8000, 'busy'), ('b', 8001, 'idle')]
+            ], routing_strategy='latency-based-routing', num_retries=0)
+            line = RoutingLine.model_validate({'id': 'pressure-line', 'name': '实时压力线路', 'canvas': {'nodes': [{'id': 'primary', 'model': 'Qwen', 'x': 440, 'y': 40}], 'edges': []}})
+            router.apply(ChangeSet(settings=line_settings(RouteSettings(), [line]), upsert=line_deployments(router, [line])))
+            self.assertTrue(install_metric_routing(router))
+            strategy = router._realai_metric_strategy
+            strategy._last_refresh = time.monotonic()
+            strategy._scores = {'deployment:a': 20, 'deployment:b': 0}
+            response = await router.acompletion(model=line.id, messages=[{'role': 'user', 'content': 'test'}])
+            self.assertEqual(response.choices[0].message.content, 'idle')
+            self.assertEqual(strategy.metric_picks, 1)
+
     async def test_bearer_auth_is_used_and_failure_never_exposes_secrets(self):
         with patch.dict(os.environ, {'LITELLM_SALT_KEY': 'test-only-salt'}):
             source = prepare_settings(DirectSettings(sources=[DirectSource(name='采集源', url='http://148.1.2.3:8000/metrics', api_key='test-private-key')]), {})['sources'][0]
@@ -223,6 +278,14 @@ class DirectApiTests(unittest.TestCase):
             self.assertEqual(result.status_code, 200, result.text)
             self.assertEqual(result.json()['series']['engine_waiting'], [[1, 3]])
             read.assert_called_once()
+        with patch.object(DirectStore, 'histories', return_value={'engine_running': []}) as read:
+            params = {'source_id': 'batch', 'keys': 'engine_running', 'start_at': 100, 'end_at': 200}
+            self.assertEqual(self.client.get('/private/monitor/direct/histories', params=params).status_code, 200)
+            self.assertEqual(read.call_args.args[-1], (100, 200))
+            for invalid in ({'end_at': 99}, {'end_at': 100 + 31 * 86400}):
+                self.assertEqual(self.client.get('/private/monitor/direct/histories', params={**params, **invalid}).status_code, 422)
+            params.pop('end_at')
+            self.assertEqual(self.client.get('/private/monitor/direct/histories', params=params).status_code, 422)
         self.assertEqual(self.client.get('/private/monitor/direct/histories', params={'source_id': 'missing', 'keys': 'engine_running'}).status_code, 404)
         self.assertEqual(self.client.get('/private/monitor/direct/histories', params={'source_id': 'batch', 'keys': ','}).status_code, 422)
 

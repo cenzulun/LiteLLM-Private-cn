@@ -13705,6 +13705,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/private/reports/{identifier}/progress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Progress Stream */
+        get: operations["progress_stream_private_reports__identifier__progress_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/private/reports/{identifier}/revisions": {
         parameters: {
             query?: never;
@@ -13756,6 +13773,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/private/routing-monitor/line-activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Line Activity */
+        get: operations["line_activity_private_routing_monitor_line_activity_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/private/routing/configuration": {
         parameters: {
             query?: never;
@@ -13783,6 +13817,75 @@ export interface paths {
         };
         /** Deployment Preview */
         get: operations["deployment_preview_private_routing_deployment_preview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/private/routing/drafts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Drafts */
+        get: operations["read_drafts_private_routing_drafts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/private/routing/drafts/{identifier}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Save Draft */
+        put: operations["save_draft_private_routing_drafts__identifier__put"];
+        post?: never;
+        /** Delete Draft */
+        delete: operations["delete_draft_private_routing_drafts__identifier__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/private/routing/line-rollback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Rollback Line */
+        post: operations["rollback_line_private_routing_line_rollback_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/private/routing/lines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Available Lines */
+        get: operations["available_lines_private_routing_lines_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -30346,10 +30449,33 @@ export interface components {
         };
         /** CanvasNode */
         CanvasNode: {
+            /** Allowed Fails */
+            allowed_fails?: number | null;
+            /** Cooldown Time */
+            cooldown_time?: number | null;
             /** Id */
             id: string;
+            /** Max Parallel Requests */
+            max_parallel_requests?: number | null;
+            /**
+             * Mode
+             * @default balanced
+             * @enum {string}
+             */
+            mode: "balanced" | "backup" | "detached";
             /** Model */
             model: string;
+            /** Num Retries */
+            num_retries?: number | null;
+            /**
+             * Priority
+             * @default 1
+             */
+            priority: number;
+            /** Retry After */
+            retry_after?: number | null;
+            /** Timeout Seconds */
+            timeout_seconds?: number | null;
             /** X */
             x: number;
             /** Y */
@@ -33901,7 +34027,7 @@ export interface components {
              * @default engine
              * @enum {string}
              */
-            kind: "engine" | "npu" | "gateway";
+            kind: "engine" | "npu" | "gpu" | "gateway";
             /**
              * Latency Threshold
              * @default 30
@@ -33915,10 +34041,43 @@ export interface components {
             /** Name */
             name: string;
             /**
+             * Npu Memory Threshold
+             * @default 90
+             */
+            npu_memory_threshold: number;
+            /**
+             * Npu Power Threshold
+             * @default 400
+             */
+            npu_power_threshold: number;
+            /**
+             * Npu Temperature Threshold
+             * @default 85
+             */
+            npu_temperature_threshold: number;
+            /**
+             * Npu Utilization Threshold
+             * @default 95
+             */
+            npu_utilization_threshold: number;
+            /**
              * Queue Threshold
              * @default 20
              */
             queue_threshold: number;
+            /**
+             * Ssh Auth
+             * @default password
+             * @enum {string}
+             */
+            ssh_auth: "password" | "key";
+            /** Ssh Credential */
+            ssh_credential?: string | null;
+            /**
+             * Ssh Host Key
+             * @default
+             */
+            ssh_host_key: string;
             /**
              * Timeout Seconds
              * @default 5
@@ -36265,6 +36424,20 @@ export interface components {
             release_url: string;
             /** Version */
             version: string;
+        };
+        /** LineRename */
+        LineRename: {
+            /** Original */
+            original: string;
+            /** Replacement */
+            replacement: string;
+        };
+        /** LineRollback */
+        LineRollback: {
+            /** Line Id */
+            line_id?: string | null;
+            /** Revision */
+            revision: number;
         };
         /** ListAccessGroupsResponse */
         ListAccessGroupsResponse: {
@@ -46942,6 +47115,9 @@ export interface components {
         /** RoutePublication */
         RoutePublication: {
             canvas?: components["schemas"]["RouteCanvas"] | null;
+            /** Lines */
+            lines?: components["schemas"]["RoutingLine"][];
+            rename?: components["schemas"]["LineRename"] | null;
             /** Revision */
             revision: number;
             /** Yaml Text */
@@ -47042,6 +47218,25 @@ export interface components {
             routing_strategy_args?: {
                 [key: string]: unknown;
             } | null;
+        };
+        /** RoutingLine */
+        RoutingLine: {
+            canvas: components["schemas"]["RouteCanvas"];
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Routing Strategy
+             * @default latency-based-routing
+             * @enum {string}
+             */
+            routing_strategy: "simple-shuffle" | "least-busy" | "latency-based-routing" | "usage-based-routing-v2" | "smart-load-balance" | "priority";
+            /**
+             * Session Affinity
+             * @default false
+             */
+            session_affinity: boolean;
         };
         /**
          * Run
@@ -72935,6 +73130,14 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
+                page?: number;
+                search?: string;
+                state?: string;
+                severity?: string;
+                minutes?: number | null;
+                sources?: string;
+                start_at?: number | null;
+                end_at?: number | null;
             };
             header?: never;
             path?: never;
@@ -73182,6 +73385,8 @@ export interface operations {
                 source_id: string;
                 keys: string;
                 minutes?: number;
+                start_at?: number | null;
+                end_at?: number | null;
             };
             header?: never;
             path?: never;
@@ -74377,6 +74582,37 @@ export interface operations {
             };
         };
     };
+    progress_stream_private_reports__identifier__progress_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                identifier: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     revise_private_reports__identifier__revisions_post: {
         parameters: {
             query?: never;
@@ -74479,6 +74715,40 @@ export interface operations {
             };
         };
     };
+    line_activity_private_routing_monitor_line_activity_get: {
+        parameters: {
+            query: {
+                lines: string;
+                minutes?: number;
+                start_at?: number | null;
+                end_at?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     read_private_routing_configuration_get: {
         parameters: {
             query?: never;
@@ -74533,6 +74803,145 @@ export interface operations {
         };
     };
     deployment_preview_private_routing_deployment_preview_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    read_drafts_private_routing_drafts_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    save_draft_private_routing_drafts__identifier__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                identifier: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoutingLine"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_draft_private_routing_drafts__identifier__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                identifier: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rollback_line_private_routing_line_rollback_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LineRollback"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    available_lines_private_routing_lines_get: {
         parameters: {
             query?: never;
             header?: never;

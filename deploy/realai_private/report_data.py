@@ -114,7 +114,7 @@ async def gateway_usage(start, end):
             COALESCE(SUM(total_tokens),0)::float AS total_tokens
             FROM "LiteLLM_SpendLogs" WHERE "startTime">=CAST($1 AS timestamp) AND "startTime"<=CAST($2 AS timestamp) GROUP BY model ORDER BY requests DESC LIMIT 300''',
             datetime.fromtimestamp(start, timezone.utc), datetime.fromtimestamp(end, timezone.utc)), timeout=20)
-        return {'state': 'available', 'rows': rows, 'note': '网关记录口径；令牌以模型返回用量为准，可能存在异步写入延迟；不与引擎或监控源令牌数相加。'}
+        return {'state': 'available', 'rows': rows, 'note': '网关记录口径；Token以模型返回用量为准，可能存在异步写入延迟；不与引擎或监控源Token数相加。'}
     except Exception:
         return {'state': 'unavailable', 'rows': [], 'note': '网关用量查询失败或超时，不能据此判断为零调用'}
 

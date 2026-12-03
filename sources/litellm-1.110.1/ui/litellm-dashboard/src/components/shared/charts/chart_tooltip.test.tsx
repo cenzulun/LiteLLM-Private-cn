@@ -39,7 +39,7 @@ describe("CustomTooltip", () => {
     render(<CustomTooltip active={true} payload={[metricsPayload("metrics.total_tokens", 1000)]} label="2026-01-15" />);
 
     expect(screen.getByText("2026-01-15")).toBeInTheDocument();
-    expect(screen.getByText("令牌总数")).toBeInTheDocument();
+    expect(screen.getByText("Token总数")).toBeInTheDocument();
     expect(screen.getByText("1,000")).toBeInTheDocument();
   });
 

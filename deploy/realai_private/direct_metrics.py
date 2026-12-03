@@ -24,33 +24,33 @@ GAUGES = {
     "npu_hbm_bandwidth": ("昇腾显存带宽利用率", "%", ("npu_chip_info_hbm_bandwidth_utilization",), 1),
 }
 COUNTERS = {
-    "engine_input": ("输入令牌", "令牌", "vllm:prompt_tokens_total"),
-    "engine_output": ("输出令牌", "令牌", "vllm:generation_tokens_total"),
+    "engine_input": ("输入Token", "Token", "vllm:prompt_tokens_total"),
+    "engine_output": ("输出Token", "Token", "vllm:generation_tokens_total"),
     "engine_requests": ("完成请求", "次", "vllm:request_success_total"),
     "engine_preemptions": ("请求抢占", "次", "vllm:num_preemptions_total"),
-    "prefix_queries": ("前缀缓存查询", "令牌", "vllm:prefix_cache_queries_total"),
-    "prefix_hits": ("前缀缓存命中", "令牌", "vllm:prefix_cache_hits_total"),
-    "cached_tokens": ("缓存输入令牌", "令牌", "vllm:prompt_tokens_cached_total"),
+    "prefix_queries": ("前缀缓存查询", "Token", "vllm:prefix_cache_queries_total"),
+    "prefix_hits": ("前缀缓存命中", "Token", "vllm:prefix_cache_hits_total"),
+    "cached_tokens": ("缓存输入Token", "Token", "vllm:prompt_tokens_cached_total"),
     "spec_drafts": ("推测解码草稿", "次", "vllm:spec_decode_num_drafts_total"),
-    "spec_draft_tokens": ("推测解码草稿令牌", "令牌", "vllm:spec_decode_num_draft_tokens_total"),
-    "spec_accepted_tokens": ("推测解码接受令牌", "令牌", "vllm:spec_decode_num_accepted_tokens_total"),
-    "gateway_input": ("网关输入令牌", "令牌", "litellm_input_tokens_metric_total"),
-    "gateway_output": ("网关输出令牌", "令牌", "litellm_output_tokens_metric_total"),
+    "spec_draft_tokens": ("推测解码草稿Token", "Token", "vllm:spec_decode_num_draft_tokens_total"),
+    "spec_accepted_tokens": ("推测解码接受Token", "Token", "vllm:spec_decode_num_accepted_tokens_total"),
+    "gateway_input": ("网关输入Token", "Token", "litellm_input_tokens_metric_total"),
+    "gateway_output": ("网关输出Token", "Token", "litellm_output_tokens_metric_total"),
     "gateway_requests": ("网关请求", "次", "litellm_proxy_total_requests_metric_total"),
     "gateway_failures": ("网关失败请求", "次", "litellm_llm_api_failed_requests_metric_total"),
 }
 HISTOGRAMS = {
-    "engine_ttft": ("首令牌时延", "秒", "vllm:time_to_first_token_seconds"),
+    "engine_ttft": ("首Token时延", "秒", "vllm:time_to_first_token_seconds"),
     "engine_queue_latency": ("排队时延", "秒", "vllm:request_queue_time_seconds"),
     "engine_e2e_latency": ("端到端时延", "秒", "vllm:e2e_request_latency_seconds"),
     "engine_decode_latency": ("解码时延", "秒", "vllm:request_decode_time_seconds"),
     "engine_prefill_latency": ("预填充时延", "秒", "vllm:request_prefill_time_seconds"),
-    "engine_token_latency": ("令牌间隔", "秒", "vllm:inter_token_latency_seconds"),
-    "engine_tpot": ("每个输出令牌耗时", "秒", "vllm:request_time_per_output_token_seconds"),
+    "engine_token_latency": ("Token间隔", "秒", "vllm:inter_token_latency_seconds"),
+    "engine_tpot": ("每个输出Token耗时", "秒", "vllm:request_time_per_output_token_seconds"),
     "engine_inference_latency": ("推理时延", "秒", "vllm:request_inference_time_seconds"),
-    "request_input_length": ("每请求输入长度", "令牌", "vllm:request_prompt_tokens"),
-    "request_output_length": ("每请求输出长度", "令牌", "vllm:request_generation_tokens"),
-    "iteration_tokens": ("每步令牌数", "令牌", "vllm:iteration_tokens_total"),
+    "request_input_length": ("每请求输入长度", "Token", "vllm:request_prompt_tokens"),
+    "request_output_length": ("每请求输出长度", "Token", "vllm:request_generation_tokens"),
+    "iteration_tokens": ("每步Token数", "Token", "vllm:iteration_tokens_total"),
     "http_latency": ("HTTP 请求时延", "秒", "http_request_duration_seconds"),
 }
 
@@ -197,7 +197,7 @@ def derive_metrics(rows: list[dict], previous: list[dict] | None = None, seconds
                 quantile(buckets, probability), "最近采样窗口", "当前窗口无新增样本或正在预热")
     for key, label, numerator, denominator in [
         ("prefix_hit_ratio", "前缀缓存命中率", "vllm:prefix_cache_hits_total", "vllm:prefix_cache_queries_total"),
-        ("spec_accept_ratio", "推测解码令牌接受率", "vllm:spec_decode_num_accepted_tokens_total", "vllm:spec_decode_num_draft_tokens_total"),
+        ("spec_accept_ratio", "推测解码Token接受率", "vllm:spec_decode_num_accepted_tokens_total", "vllm:spec_decode_num_draft_tokens_total"),
     ]:
         top, bottom = total(rows, numerator), total(rows, denominator)
         if top is not None and bottom is not None:
@@ -209,6 +209,17 @@ def derive_metrics(rows: list[dict], previous: list[dict] | None = None, seconds
     used, capacity = total(rows, "npu_chip_info_hbm_used_memory"), total(rows, "npu_chip_info_hbm_total_memory")
     if capacity is not None and used is not None:
         add("npu_memory_usage", "昇腾显存容量占用率", "%", 100 * used / capacity if capacity > 0 else None, "当前采样")
+        capacities = {tuple(sorted(row['labels'].items())): row['value'] for row in rows if row['name'] == 'npu_chip_info_hbm_total_memory'}
+        ratios = [100 * row['value'] / capacities[tuple(sorted(row['labels'].items()))]
+                  for row in rows if row['name'] == 'npu_chip_info_hbm_used_memory'
+                  and capacities.get(tuple(sorted(row['labels'].items())), 0) > 0]
+        if ratios:
+            add('npu_memory_usage_max', '最高设备显存占用率', '%', max(ratios), '当前采样')
+    for key, label, unit, name in [('npu_utilization_max', '最高设备核心利用率', '%', 'npu_chip_info_utilization'),
+                                   ('npu_power_max', '最高设备芯片功耗', '瓦', 'npu_chip_info_power')]:
+        samples = [row['value'] for row in rows if row['name'] == name]
+        if samples:
+            add(key, label, unit, max(samples), '当前采样')
     return {"metrics": metrics, "reset": reset, "window_seconds": seconds if baseline else 0,
             "model_names": sorted({row["labels"]["model_name"] for row in rows if row["labels"].get("model_name")}),
             "metric_count": len(rows), "process_started_at": new_start}

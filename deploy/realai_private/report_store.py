@@ -26,7 +26,8 @@ class ReportStore:
             lease_until REAL, worker TEXT, error TEXT, html TEXT, facts TEXT);
             CREATE INDEX IF NOT EXISTS report_created ON reports(created_at DESC);''')
         columns = {row['name'] for row in db.execute('PRAGMA table_info(reports)')}
-        for name, definition in [('parent_id', 'TEXT'), ('instructions', "TEXT NOT NULL DEFAULT ''"), ('deleted_at', 'REAL')]:
+        for name, definition in [('parent_id', 'TEXT'), ('instructions', "TEXT NOT NULL DEFAULT ''"),
+                                 ('deleted_at', 'REAL'), ('progress', 'TEXT')]:
             if name not in columns:
                 try:
                     db.execute(f'ALTER TABLE reports ADD COLUMN {name} {definition}')
@@ -88,7 +89,7 @@ class ReportStore:
         now = time.time()
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
-            db.execute("UPDATE reports SET status='failed',error='生成任务中断或超时，请重新生成',completed_at=? WHERE status='running' AND lease_until<?", (now, now))
+            db.execute("UPDATE reports SET status='failed',error='生成任务中断或超时，请重新生成',completed_at=?,progress=NULL WHERE status='running' AND lease_until<?", (now, now))
             if db.execute("SELECT 1 FROM reports WHERE status='running' LIMIT 1").fetchone():
                 return None
             row = db.execute("SELECT id FROM reports WHERE status='queued' AND deleted_at IS NULL ORDER BY created_at,id LIMIT 1").fetchone()
@@ -101,7 +102,7 @@ class ReportStore:
 
     def finish(self, job, html=None, facts=None, error=None):
         with self.db() as db:
-            db.execute("UPDATE reports SET status=?,completed_at=?,html=?,facts=COALESCE(?,facts),error=?,lease_until=NULL WHERE id=? AND worker=? AND status='running'",
+            db.execute("UPDATE reports SET status=?,completed_at=?,html=?,facts=COALESCE(?,facts),error=?,lease_until=NULL,progress=NULL WHERE id=? AND worker=? AND status='running'",
                        ('failed' if error else 'completed', time.time(), html,
                         json.dumps(facts, ensure_ascii=False, allow_nan=False) if facts is not None else None,
                         error, job['id'], job['worker']))
@@ -137,3 +138,15 @@ class ReportStore:
         with self.db() as db:
             db.execute("UPDATE reports SET facts=? WHERE id=? AND worker=? AND status='running'",
                        (json.dumps(facts, ensure_ascii=False, allow_nan=False), job['id'], job['worker']))
+
+    def save_progress(self, job, stage, text=''):
+        with self.db() as db:
+            db.execute("UPDATE reports SET progress=? WHERE id=? AND worker=? AND status='running'",
+                       (json.dumps({'stage': stage, 'text': text}, ensure_ascii=False), job['id'], job['worker']))
+
+    def read_progress(self, identifier):
+        with self.db() as db:
+            row = db.execute("SELECT status,progress FROM reports WHERE id=? AND deleted_at IS NULL", (identifier,)).fetchone()
+        if row is None:
+            return None
+        return {'status': row['status'], **json.loads(row['progress'] or '{}')}

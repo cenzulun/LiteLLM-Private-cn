@@ -5,12 +5,13 @@ import os
 from urllib.parse import urlsplit, urlunsplit
 
 from realai_private.routing_telemetry import deployment_identity
+from realai_private.deployment_visibility import visible_deployments
 
 
 def deployments():
     from litellm.proxy import proxy_server
     router = proxy_server.llm_router
-    return router.registry().deployments() if router is not None else []
+    return visible_deployments(router.registry().deployments()) if router is not None else []
 
 
 def registered_deployment(identifier):

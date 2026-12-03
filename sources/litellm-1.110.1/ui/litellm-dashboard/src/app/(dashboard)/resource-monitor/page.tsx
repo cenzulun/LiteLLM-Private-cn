@@ -105,17 +105,19 @@ export default function ResourceMonitor() {
     refetchInterval: 15000,
   });
   if (isLoading || !isAuthorized) return <LoadingScreen />;
-  const metrics = query.data?.metrics.filter((metric) => keys.has(metric.key)) ?? [];
+  const metrics = query.data?.metrics.filter((metric) => keys.has(metric.key) && /^(npu_|ascend_memory|ascend_kvcache)/.test(metric.key)) ?? [];
   return (
     <Page>
       <DirectMetricsPanel
         accessToken={accessToken}
         userRole={isViewOnly ? "Admin Viewer" : userRole}
         mode="resources"
-        onRefresh={() => void query.refetch()}
-        refreshing={query.isFetching}
+        showRefresh={false}
       />
-      {(() => {
+      {query.data?.state !== "unconfigured" && metrics.some((metric) => metric.series.length > 0) && <details className="monitor-surface p-4">
+        <summary className="cursor-pointer text-sm font-medium">Prometheus 汇总资源指标</summary>
+        <div className="mt-4 space-y-4">
+          {(() => {
         if (query.isPending) {
           return <p>正在加载资源状态…</p>;
         }
@@ -126,7 +128,6 @@ export default function ResourceMonitor() {
             </div>
           );
         }
-        if (query.data?.state === "unconfigured") return null;
         return (
           <>
             <section className="rounded-xl border p-5">
@@ -180,30 +181,6 @@ export default function ResourceMonitor() {
               accessToken={accessToken}
               options={[
                 {
-                  key: "engine_output",
-                  label: "引擎输出令牌吞吐",
-                },
-                {
-                  key: "engine_running",
-                  label: "引擎运行请求数",
-                },
-                {
-                  key: "engine_waiting",
-                  label: "引擎排队请求数",
-                },
-                {
-                  key: "engine_ttft",
-                  label: "引擎首令牌时延",
-                },
-                {
-                  key: "engine_queue_latency",
-                  label: "引擎排队时延",
-                },
-                {
-                  key: "engine_cache",
-                  label: "引擎缓存占用率",
-                },
-                {
                   key: "npu_utilization",
                   label: "昇腾核心利用率",
                 },
@@ -223,7 +200,9 @@ export default function ResourceMonitor() {
             />
           </>
         );
-      })()}
+          })()}
+        </div>
+      </details>}
     </Page>
   );
 }

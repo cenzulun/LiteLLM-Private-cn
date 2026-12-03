@@ -5,8 +5,12 @@ import os
 from pathlib import Path
 import sqlite3
 import time
+import threading
 import zlib
 from contextlib import contextmanager
+
+_schema_lock = threading.Lock()
+_initialized: dict[str, tuple[int, int]] = {}
 
 
 def encode(value):
@@ -26,8 +30,15 @@ class DirectStore:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         db = sqlite3.connect(self.path, timeout=10)
         db.row_factory = sqlite3.Row
-        db.execute("PRAGMA journal_mode=WAL")
-        db.executescript('''
+        try:
+            identity = self.path.stat()
+            key = str(self.path.resolve())
+            signature = (identity.st_dev, identity.st_ino)
+            with _schema_lock:
+                if _initialized.get(key) != signature:
+                    if db.execute('PRAGMA journal_mode').fetchone()[0] != 'wal':
+                        db.execute('PRAGMA journal_mode=WAL')
+                    db.executescript('''
             CREATE TABLE IF NOT EXISTS direct_state (
                 source_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, lease_until REAL NOT NULL DEFAULT 0,
                 next_due REAL NOT NULL DEFAULT 0, attempted_at REAL, success_at REAL,
@@ -40,8 +51,8 @@ class DirectStore:
             CREATE TABLE IF NOT EXISTS direct_maintenance (
                 id INTEGER PRIMARY KEY CHECK(id=1), pruned_at REAL NOT NULL DEFAULT 0);
             INSERT OR IGNORE INTO direct_maintenance(id,pruned_at) VALUES(1,0);
-        ''')
-        try:
+                    ''')
+                    _initialized[key] = signature
             with db:
                 yield db
         finally:
@@ -105,9 +116,12 @@ class DirectStore:
     def history(self, identifier, fingerprint, key, minutes, interval=10):
         return self.histories(identifier, fingerprint, [key], minutes, interval)[key]
 
-    def histories(self, identifier, fingerprint, keys, minutes, interval=10):
+    def histories(self, identifier, fingerprint, keys, minutes, interval=10, bounds=None):
+        end_at = time.time()
+        start_at, end_at = bounds or (end_at - minutes * 60, end_at)
+        duration = end_at - start_at
         with self.db() as db:
-            rows = db.execute("SELECT at,metrics FROM direct_samples WHERE source_id=? AND fingerprint=? AND at>=? ORDER BY at", (identifier, fingerprint, time.time() - minutes * 60)).fetchall()
+            rows = db.execute("SELECT at,metrics FROM direct_samples WHERE source_id=? AND fingerprint=? AND at BETWEEN ? AND ? ORDER BY at", (identifier, fingerprint, start_at, end_at)).fetchall()
         step = max(1, (len(rows) + 599) // 600)
         result = {key: [] for key in keys}
         sampled = rows[::step]
@@ -117,7 +131,7 @@ class DirectStore:
         for row in sampled:
             metrics = {item['key']: item['value'] for item in decode(row['metrics'])['metrics']}
             for key in keys:
-                if previous_at is not None and row['at'] - previous_at > max(30, interval * 3, minutes * 60 / 600 * 2):
+                if previous_at is not None and row['at'] - previous_at > max(30, interval * 3, duration / 600 * 2):
                     result[key].append([previous_at + 1, None])
                 result[key].append([row['at'], metrics.get(key)])
             previous_at = row['at']

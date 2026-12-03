@@ -84,7 +84,7 @@ def render_report(job, facts, analysis):
     from realai_private.report_sections import charts, instance_table, overview
     title = escape(analysis.presentation.title or job['name'])
     usage = facts['gateway']
-    usage_table = table(['模型', '调用次数', '输入令牌', '输出令牌', '总令牌'],
+    usage_table = table(['模型', '调用次数', '输入Token', '输出Token', '总Token'],
                         [[row['model'], number(row['requests']), number(row['input_tokens']), number(row['output_tokens']), number(row['total_tokens'])] for row in usage['rows']])
     routes = table(['模型', '已记录尝试', '成功', '失败', '重试', '备用', '平均耗时（秒）'],
                    [[row['model'], row['attempts'], row['successes'], row['failures'], row['retries'], row['fallbacks'], number(row['average_seconds'])] for row in facts['routing']])
@@ -111,7 +111,7 @@ def render_report(job, facts, analysis):
     sections = set(analysis.presentation.sections)
     details = '<p>' + escape(analysis.detail) + '</p>' if analysis.detail else ''
     if 'usage' in sections:
-        details += '<h3>各模型请求与令牌</h3><p class="muted">' + escape(usage['note']) + '</p>' + usage_table
+        details += '<h3>各模型请求与Token</h3><p class="muted">' + escape(usage['note']) + '</p>' + usage_table
     if 'instances' in sections:
         details += '<h3>实例排队、请求与资源对比</h3>' + instance_table(facts, number, table)
         details += '<p class="muted">实例以登记名称和副本编号区分。平均速率为已保留窗口样本的算术均值，平均窗口时延不等于全周期请求加权时延。缓存占用与设备利用率分别统计，缺失值不能用于排名。</p>'

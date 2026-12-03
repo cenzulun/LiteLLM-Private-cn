@@ -25,6 +25,7 @@ interface DataTableToolbarProps<TData> {
   formatFilterValue?: (columnId: string, value: unknown) => string;
   showViewOptions?: boolean;
   children?: React.ReactNode;
+  leading?: React.ReactNode;
   className?: string;
 }
 
@@ -47,6 +48,7 @@ export function DataTableToolbar<TData>({
   formatFilterValue,
   showViewOptions = true,
   children,
+  leading,
   className,
 }: DataTableToolbarProps<TData>) {
   const { t } = useTranslation();
@@ -60,6 +62,7 @@ export function DataTableToolbar<TData>({
   return (
     <div className={cn("flex flex-wrap items-center justify-between gap-2", className)}>
       <div className="flex flex-1 flex-wrap items-center gap-2">
+        {leading}
         {onSearchChange !== undefined && (
           <div className="relative">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />

@@ -10,8 +10,9 @@ def fleet_router():
     async def inventory(actor: Actor):
         require_admin(actor)
         from litellm.proxy import proxy_server
+        from realai_private.deployment_visibility import visible_deployments
         active = proxy_server.llm_router
-        rows = active.registry().deployments() if active is not None else []
+        rows = visible_deployments(active.registry().deployments()) if active is not None else []
         models = {}
         for row in rows:
             name = row.get("model_name")

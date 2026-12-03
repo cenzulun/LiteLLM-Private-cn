@@ -57,15 +57,15 @@ beforeEach(() => {
               metrics: [
                 {
                   key: "engine_output",
-                  label: "输出令牌速率",
-                  unit: "令牌/秒",
+                  label: "输出Token速率",
+                  unit: "Token/秒",
                   value: 0,
                   scope: "最近采样窗口",
                   message: "",
                 },
                 {
                   key: "engine_ttft",
-                  label: "首令牌时延（九十五分位）",
+                  label: "首Token时延（九十五分位）",
                   unit: "秒",
                   value: null,
                   scope: "最近采样窗口",
@@ -124,9 +124,8 @@ describe("源采集监控", () => {
     expect(screen.queryByRole("heading", { name: "源采集活动告警" })).not.toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "趋势指标" })).toBeVisible();
     expect(await screen.findAllByText("当前时间范围暂无有效趋势数据。")).toHaveLength(2);
-    expect(screen.getAllByText("首令牌时延（九十五分位）").length).toBeGreaterThan(1);
+    expect(screen.getAllByText("首Token时延（九十五分位）").length).toBeGreaterThan(1);
     expect(screen.queryByRole("img", { name: "源采集指标趋势" })).not.toBeInTheDocument();
-    expect(screen.getByText(/此面板不会与 Prometheus 数值相加/)).toBeInTheDocument();
   });
   it("尚未配置源采集时保留面板和接入提示", async () => {
     vi.stubGlobal(
@@ -181,9 +180,73 @@ describe("源采集监控", () => {
   });
 
   it("资源模式不重复展示推理指标和实例总览", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const path = String(input);
+        if (path.includes("/snapshot"))
+          return Response.json({
+            sources: [{
+              id: "npu-source",
+              name: "昇腾设备采集源",
+              kind: "npu",
+              state: "connected",
+              fresh: true,
+              model_names: [],
+              sampled_at: 1800000000,
+              window_seconds: 20,
+              metric_count: 3,
+              metrics: [
+                { key: "npu_utilization", label: "昇腾计算核心利用率", unit: "%", value: 72, scope: "当前采样", message: "" },
+                { key: "npu_memory_usage", label: "昇腾显存容量占用率", unit: "%", value: 61, scope: "当前采样", message: "" },
+              ],
+            }],
+            alerts: [],
+            collector_error: null,
+          });
+        if (path.includes("/configuration")) return Response.json({ sources: [] });
+        if (path.includes("/raw")) return Response.json({ total: 2, rows: [
+          { name: "npu_chip_info_utilization", labels: { node: "设备节点", npu_id: "0", chip_id: "0" }, value: 72 },
+          { name: "npu_chip_info_utilization", labels: { node: "设备节点", npu_id: "0", chip_id: "1" }, value: 42 },
+        ] });
+        return Response.json({});
+      }),
+    );
     renderWithProviders(<DirectMetricsPanel accessToken="test-only" mode="resources" />);
     expect(await screen.findByLabelText("资源实例")).toBeVisible();
+    expect(screen.queryByRole("tab", { name: "vLLM 引擎" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "昇腾 NPU 设备" })).not.toBeInTheDocument();
+    const deviceTable = within(await screen.findByRole("region", { name: "昇腾设备明细" }));
+    expect(await deviceTable.findByRole("cell", { name: "72", exact: true })).toBeVisible();
+    expect(await deviceTable.findByRole("cell", { name: "42", exact: true })).toBeVisible();
+    expect(deviceTable.getByRole("cell", { name: "0/0", exact: true })).toBeVisible();
+    expect(deviceTable.getByRole("cell", { name: "0/1", exact: true })).toBeVisible();
     expect(screen.queryByRole("heading", { name: "采集实例与模型" })).not.toBeInTheDocument();
-    expect(screen.queryByText("输出令牌速率")).not.toBeInTheDocument();
+    expect(screen.queryByText("输出Token速率")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "全部指标明细" }));
+    expect(await screen.findByText("昇腾显存容量占用率")).toBeVisible();
+    expect(screen.queryByRole("region", { name: "昇腾设备明细" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "原始指标与标签" }));
+    expect(await screen.findByLabelText("原始指标名称", {}, { timeout: 5000 })).toBeVisible();
+  });
+  it("设备采集入口仅编辑设备源，保存时保留已有引擎配置", async () => {
+    renderWithProviders(<DirectConfiguration accessToken="test-only" userRole="Admin" sourceKind="npu" externalOpen />);
+    await screen.findByText("尚无采集源，请点击新增");
+    expect(screen.queryByLabelText(/完整指标地址/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "新增采集源" }));
+    expect(screen.getByLabelText("指标类型")).toHaveValue("npu");
+    expect(screen.getByLabelText("指标类型")).toBeDisabled();
+    expect(screen.queryByLabelText("关联模型部署")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("排队请求数上限")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText("站内告警阈值", { exact: true }));
+    expect(screen.getByLabelText("芯片温度上限（摄氏度）")).toHaveValue(85);
+    fireEvent.change(screen.getByLabelText("采集名称"), { target: { value: "昇腾节点" } });
+    fireEvent.change(screen.getByLabelText(/完整指标地址/), { target: { value: "http://148.1.2.4:9400/metrics" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存采集配置" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("配置已保存");
+    expect(saved?.sources).toEqual([
+      expect.objectContaining({ id: "source-1", kind: "engine" }),
+      expect.objectContaining({ name: "昇腾节点", kind: "npu" }),
+    ]);
   });
 });

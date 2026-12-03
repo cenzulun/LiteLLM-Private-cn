@@ -29,7 +29,7 @@ def overview(job, facts, number, table):
     summary = table(['项目', '所选时段统计'], [
         ['网关请求总量', number(requests)], ['网关平均每秒请求', number(requests / seconds if requests is not None else None)],
         ['网关平均每分钟请求', number(requests / seconds * 60 if requests is not None else None)],
-        ['输入与输出总令牌', number(tokens)], ['有调用记录的模型数', len(rows) if known else '暂无数据'],
+        ['输入与输出总Token', number(tokens)], ['有调用记录的模型数', len(rows) if known else '暂无数据'],
         ['有历史的引擎实例数', sum(source['recorded_samples'] > 0 for source in engines)],
         ['排队情况', queue_note], ['设备负载对比', usage_note]])
     return summary
@@ -44,7 +44,7 @@ def instance_table(facts, number, table):
             number(metric(source, 'engine_requests')), number(metric(source, 'engine_output')),
             number(metric(source, 'engine_e2e_latency_mean')), number(metric(source, 'engine_cache')),
             number(metric(source, 'npu_utilization')), number(observed)])
-    return table(['实例／副本', '平均排队', '最高排队', '平均完成请求／秒', '平均输出令牌／秒',
+    return table(['实例／副本', '平均排队', '最高排队', '平均完成请求／秒', '平均输出Token／秒',
                   '平均窗口响应耗时（秒）', '平均缓存占用（%）', '平均核心利用率（%）', '观测完成请求增量'], rows)
 
 
@@ -53,10 +53,10 @@ def charts(job, facts, focus='overall'):
     sources = [source for source in facts['direct'] if source['recorded_samples']]
     names = [(instance_name(source), source) for source in sources]
     choices = {
-        'overall': [('engine_output', '输出令牌吞吐趋势', '令牌／秒'), ('engine_waiting', '排队请求趋势', '次')],
+        'overall': [('engine_output', '输出Token吞吐趋势', 'Token／秒'), ('engine_waiting', '排队请求趋势', '次')],
         'queue': [('engine_waiting', '排队请求趋势', '次'), ('engine_queue_latency_mean', '平均排队时延趋势', '秒')],
-        'latency': [('engine_e2e_latency_mean', '平均响应时延趋势', '秒'), ('engine_ttft_mean', '平均首令牌时延趋势', '秒')],
-        'throughput': [('engine_output', '输出令牌吞吐趋势', '令牌／秒'), ('engine_requests', '完成请求速率趋势', '次／秒')],
+        'latency': [('engine_e2e_latency_mean', '平均响应时延趋势', '秒'), ('engine_ttft_mean', '平均首Token时延趋势', '秒')],
+        'throughput': [('engine_output', '输出Token吞吐趋势', 'Token／秒'), ('engine_requests', '完成请求速率趋势', '次／秒')],
         'resource': [('npu_utilization', '昇腾核心利用率趋势', '%'), ('engine_cache', '缓存占用趋势', '%')],
     }
     output = [bars('各模型请求量对比', '次', [(row['model'], row['requests'], None) for row in facts['gateway']['rows']])]

@@ -18,10 +18,12 @@ export default function DirectConfiguration({
   accessToken,
   userRole,
   externalOpen,
+  sourceKind,
 }: {
   accessToken: string | null;
   userRole: string;
   externalOpen?: boolean;
+  sourceKind?: "engine" | "npu";
 }) {
   const [internalOpen, setOpen] = useState(false);
   const open = externalOpen ?? internalOpen;
@@ -30,6 +32,10 @@ export default function DirectConfiguration({
   const [message, setMessage] = useState("");
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [batch, setBatch] = useState("");
+  const [batchKind, setBatchKind] = useState<"npu" | "gpu">("npu");
+  const [batchAuth, setBatchAuth] = useState<"password" | "key">("password");
+  const [batchKey, setBatchKey] = useState("");
   const editable = isProxyAdminRole(userRole);
   const cache = useQueryClient();
   const query = useQuery({
@@ -49,9 +55,31 @@ export default function DirectConfiguration({
     retry: false,
   });
   const settings = draft ?? query.data ?? { sources: [], retention_days: 7, routing_enabled: false };
-  const active = settings.sources.find((source) => source.id === selectedId) ?? settings.sources[0];
+  const visibleSources = settings.sources.filter((source) => !sourceKind || (sourceKind === "npu" ? ["npu", "gpu"].includes(source.kind) : !["npu", "gpu"].includes(source.kind)));
+  const addBatch = () => {
+    const rows = batch.split(/\r?\n/).map((row) => row.trim()).filter(Boolean);
+    const sources = rows.map((row) => {
+      const [name, url, ssh_host_key] = row.split("|").map((field) => field.trim());
+      return { ...createSource(), name, url, ssh_host_key, kind: batchKind, ssh_auth: batchAuth, ssh_credential: batchKey, interval_seconds: 30, timeout_seconds: 10 };
+    });
+    const addresses = [...settings.sources, ...sources].map((source) => source.url).filter((url) => url?.startsWith("ssh://"));
+    if (!sources.length || !batchKey || settings.sources.length + sources.length > 100 ||
+        new Set(addresses).size !== addresses.length ||
+        sources.some((source) => !source.name || !source.url?.startsWith("ssh://") || !source.ssh_host_key)) {
+      setFailed(true);
+      setMessage("请核对每行的节点名称、SSH 地址和主机公钥，填写认证凭据，地址不得重复，采集源最多一百个。");
+      return;
+    }
+    setDraft({ ...settings, sources: [...settings.sources, ...sources] });
+    setSelectedId(sources[0].id);
+    setBatch("");
+    setBatchKey("");
+    setFailed(false);
+    setMessage(`已加入 ${sources.length} 个节点，保存采集配置后开始采集。`);
+  };
+  const active = visibleSources.find((source) => source.id === selectedId) ?? visibleSources[0];
   const add = () => {
-    const source = createSource();
+    const source = { ...createSource(), kind: sourceKind ?? "engine" };
     setDraft({ ...settings, sources: [...settings.sources, source] });
     setSelectedId(source.id);
     setMessage("");
@@ -79,6 +107,7 @@ export default function DirectConfiguration({
     sources: value.sources.map(({ has_api_key: _saved, ...source }) => ({
       ...source,
       api_key: source.api_key || undefined,
+      ssh_credential: source.ssh_credential || undefined,
     })),
   });
   const submit = async (source?: Source) => {
@@ -152,7 +181,7 @@ export default function DirectConfiguration({
                 onChange={(event) => setSelectedId(event.target.value)}
               >
                 {!active && <option value="">尚无采集源，请点击新增</option>}
-                {settings.sources.map((source, index) => (
+                {visibleSources.map((source, index) => (
                   <option key={source.id} value={source.id}>
                     {source.name || `未命名采集源 ${index + 1}`}
                   </option>
@@ -160,13 +189,25 @@ export default function DirectConfiguration({
               </select>
             </label>
             <span className="pb-2 text-sm text-muted-foreground">
-              共 {settings.sources.length} 个采集源 · 每次编辑一个
+              共 {visibleSources.length} 个采集源 · 每次编辑一个
             </span>
           </div>
+          {sourceKind === "npu" && editable && <details className="rounded-lg border p-3">
+            <summary className="cursor-pointer text-sm font-medium">批量添加 SSH 节点</summary>
+            <div className="mt-3 grid gap-3 md:grid-cols-2">
+              <label className={fieldClass}>设备类型<select className={selectClass} value={batchKind} onChange={(event) => setBatchKind(event.target.value as "npu" | "gpu")}><option value="npu">昇腾设备</option><option value="gpu">英伟达 GPU</option></select></label>
+              <label className={fieldClass}>认证方式<select className={selectClass} value={batchAuth} onChange={(event) => { setBatchAuth(event.target.value as "password" | "key"); setBatchKey(""); }}><option value="password">密码</option><option value="key">私钥</option></select></label>
+              <label className={fieldClass}>节点列表（每行一个）<textarea className="min-h-24 rounded-md border bg-background p-2" value={batch} onChange={(event) => setBatch(event.target.value)} placeholder="节点名称 | ssh://账号@主机:22 | SSH 主机公钥" /></label>
+              <label className={fieldClass}>{batchAuth === "key" ? "共用私钥" : "共用密码"}{batchAuth === "key" ?
+                <textarea className="min-h-24 rounded-md border bg-background p-2" value={batchKey} onChange={(event) => setBatchKey(event.target.value)} /> :
+                <Input type="password" autoComplete="new-password" value={batchKey} onChange={(event) => setBatchKey(event.target.value)} />}</label>
+              <div><Button type="button" variant="outline" onClick={addBatch} disabled={busy}>加入采集配置</Button></div>
+            </div>
+          </details>}
           <details>
-            <summary className="cursor-pointer text-sm font-medium">采集与路由全局设置</summary>
+            <summary className="cursor-pointer text-sm font-medium">采集全局设置</summary>
             <div className="mt-4 flex flex-wrap items-center gap-5">
-              <label className="flex items-center gap-2 text-sm">
+              {sourceKind !== "npu" && <label className="flex items-center gap-2 text-sm">
                 <input
                   type="checkbox"
                   checked={settings.automatic_discovery !== false}
@@ -174,7 +215,7 @@ export default function DirectConfiguration({
                   onChange={(event) => setDraft({ ...settings, automatic_discovery: event.target.checked })}
                 />
                 自动关联已登记模型的指标接口
-              </label>
+              </label>}
               <label className={fieldClass}>
                 历史保留天数
                 <Input
@@ -186,7 +227,7 @@ export default function DirectConfiguration({
                   onChange={(event) => setDraft({ ...settings, retention_days: Number(event.target.value) })}
                 />
               </label>
-              <label className="flex max-w-xl items-start gap-2 text-sm">
+              {sourceKind !== "npu" && <label className="flex max-w-xl items-start gap-2 text-sm">
                 <input
                   type="checkbox"
                   className="mt-1"
@@ -200,7 +241,7 @@ export default function DirectConfiguration({
                     需绑定独立模型部署，并使用历史时延路由。数据异常或无法匹配时回退到历史时延，不影响模型调用。
                   </p>
                 </span>
-              </label>
+              </label>}
             </div>
             <p className="text-xs text-muted-foreground">配置与密钥加密存储在数据库，历史存储在持久化卷。</p>
           </details>
@@ -218,7 +259,7 @@ export default function DirectConfiguration({
                     value={source.name}
                     maxLength={80}
                     onChange={(event) => update(source.id, { name: event.target.value })}
-                    placeholder="自定义名称，便于区分模型实例"
+                    placeholder={source.kind === "npu" ? "设备节点或采集服务名称" : "自定义名称，便于区分模型实例"}
                   />
                 </label>
                 <label className={fieldClass}>
@@ -226,29 +267,36 @@ export default function DirectConfiguration({
                   <select
                     className={selectClass}
                     value={source.kind}
+                    disabled={sourceKind === "engine"}
                     onChange={(event) => update(source.id, { kind: event.target.value as Source["kind"] })}
                   >
-                    <option value="engine">推理引擎</option>
+                    {sourceKind !== "npu" && <option value="engine">推理引擎</option>}
                     <option value="npu">昇腾设备</option>
-                    <option value="gateway">网关指标</option>
+                    {sourceKind !== "engine" && <option value="gpu">英伟达 GPU</option>}
+                    {sourceKind !== "npu" && <option value="gateway">网关指标</option>}
                   </select>
                 </label>
                 <label className={fieldClass}>
-                  完整指标地址
+                  {sourceKind === "npu" ? "SSH 或指标地址" : "完整指标地址"}
                   <Input
                     required
                     type="url"
                     value={source.url}
                     onChange={(event) => update(source.id, { url: event.target.value, automatic: false })}
-                    placeholder="http://模型实例:端口/metrics"
+                    placeholder={sourceKind === "npu" ? "ssh://账号@主机:22 或 http://节点:端口/metrics" : "http://模型实例:端口/metrics"}
                   />
                   <span className="text-xs text-muted-foreground">
-                    {source.automatic
-                      ? "已按模型地址自动关联；修改后使用自定义指标地址。"
-                      : "填写网关容器可访问的独立实例指标地址。"}
+                    {source.automatic && "已按模型地址自动关联；修改后使用自定义指标地址。"}
+                    {sourceKind === "npu" && "SSH 直接查询服务器驱动。昇腾也可填写已有设备导出器的指标地址。"}
                   </span>
                 </label>
-                <div className={fieldClass}>
+                {source.url.startsWith("ssh://") ? <>
+                  <label className={fieldClass}>服务器 SSH 主机公钥<Input required value={source.ssh_host_key ?? ""} onChange={(event) => update(source.id, { ssh_host_key: event.target.value })} placeholder="ssh-ed25519 AAAA…" /></label>
+                  <label className={fieldClass}>认证方式<select className={selectClass} value={source.ssh_auth ?? "password"} onChange={(event) => update(source.id, { ssh_auth: event.target.value as "password" | "key", ssh_credential: "" })}><option value="password">密码</option><option value="key">私钥</option></select></label>
+                  <label className={fieldClass}>{source.ssh_auth === "key" ? "SSH 私钥" : "SSH 密码"}{source.ssh_auth === "key" ?
+                    <textarea className="min-h-20 rounded-md border bg-background p-2" value={source.ssh_credential ?? ""} onChange={(event) => update(source.id, { ssh_credential: event.target.value })} placeholder={source.has_api_key ? "留空保留已保存的凭据" : ""} /> :
+                    <Input type="password" autoComplete="new-password" value={source.ssh_credential ?? ""} onChange={(event) => update(source.id, { ssh_credential: event.target.value })} placeholder={source.has_api_key ? "留空保留已保存的凭据" : ""} />}</label>
+                </> : <div className={fieldClass}>
                   <label htmlFor={`source-key-${source.id}`}>API Key（选填）</label>
                   <Input
                     id={`source-key-${source.id}`}
@@ -280,8 +328,8 @@ export default function DirectConfiguration({
                       复用模型调用密钥
                     </label>
                   )}
-                </div>
-                <label className={fieldClass}>
+                </div>}
+                {sourceKind !== "npu" && <label className={fieldClass}>
                   关联模型部署
                   <select
                     className={selectClass}
@@ -311,12 +359,12 @@ export default function DirectConfiguration({
                   {deployments.isError && (
                     <span className="text-xs text-destructive">部署列表读取失败，请刷新后重新选择。</span>
                   )}
-                </label>
+                </label>}
               </div>
               <details>
                 <summary className="cursor-pointer text-sm">采集周期与高级选项</summary>
                 <div className="mt-3 grid gap-4 md:grid-cols-3">
-                  <label className={fieldClass}>
+                  {sourceKind !== "npu" && <label className={fieldClass}>
                     模型标签过滤（选填）
                     <Input
                       value={source.model_name}
@@ -326,7 +374,7 @@ export default function DirectConfiguration({
                     <span className="text-xs text-muted-foreground">
                       单个指标接口包含多个模型时，用此项限定采集范围。
                     </span>
-                  </label>
+                  </label>}
                   <label className={fieldClass}>
                     采集周期（秒）
                     <Input
@@ -353,7 +401,14 @@ export default function DirectConfiguration({
               </details>
               <details>
                 <summary className="cursor-pointer text-sm">站内告警阈值</summary>
-                <div className="mt-3 grid gap-4 md:grid-cols-3">
+                {sourceKind === "npu" ? <div className="mt-3 grid gap-4 md:grid-cols-2">
+                  {([
+                    ["npu_utilization_threshold", "核心利用率上限（%）", 95, 100],
+                    ["npu_memory_threshold", "显存占用率上限（%）", 90, 100],
+                    ["npu_temperature_threshold", "芯片温度上限（摄氏度）", 85, 150],
+                    ["npu_power_threshold", "单芯片功耗上限（瓦）", 400, 2000],
+                  ] as const).map(([key, label, fallback, max]) => <label className={fieldClass} key={key}>{label}<Input required type="number" min={1} max={max} value={source[key] ?? fallback} onChange={(event) => update(source.id, { [key]: Number(event.target.value) })} /></label>)}
+                </div> : <div className="mt-3 grid gap-4 md:grid-cols-3">
                   <label className={fieldClass}>
                     排队请求数上限
                     <Input
@@ -377,7 +432,7 @@ export default function DirectConfiguration({
                     />
                   </label>
                   <label className={fieldClass}>
-                    首令牌时延上限（秒）
+                    首Token时延上限（秒）
                     <Input
                       required
                       type="number"
@@ -388,7 +443,7 @@ export default function DirectConfiguration({
                       onChange={(event) => update(source.id, { latency_threshold: Number(event.target.value) })}
                     />
                   </label>
-                </div>
+                </div>}
               </details>
               <div className="flex flex-wrap gap-4 text-sm">
                 <label className="flex items-center gap-2">
@@ -399,15 +454,15 @@ export default function DirectConfiguration({
                   />
                   启用采集
                 </label>
-                <label className="flex items-center gap-2">
+                {!source.url.startsWith("ssh://") && <label className="flex items-center gap-2">
                   <input
                     type="checkbox"
                     checked={source.verify_tls}
                     onChange={(event) => update(source.id, { verify_tls: event.target.checked })}
                   />
                   验证 TLS 证书
-                </label>
-                {source.has_api_key && (
+                </label>}
+                {source.has_api_key && !source.url.startsWith("ssh://") && (
                   <label className="flex items-center gap-2">
                     <input
                       type="checkbox"

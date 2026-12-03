@@ -14,6 +14,7 @@ import LoadingScreen from "@/components/common_components/LoadingScreen";
 import RouteCanvas from "@/components/routing_canvas/RouteCanvas";
 import LocalRoutingActivity from "@/components/routing_monitor/LocalRoutingActivity";
 import RoutingTrend from "@/components/routing_monitor/RoutingTrend";
+import type { Configuration } from "@/components/routing_canvas/graph";
 import {
   RoutingDashboard,
   RoutingState,
@@ -104,6 +105,12 @@ export default function RoutingMonitor() {
     refetchInterval: refresh ? 15000 : false,
     retry: 1,
   });
+  const policy = useQuery({
+    queryKey: ["online-routing-configuration", accessToken],
+    enabled: Boolean(accessToken && isAuthorized && filter.section === "policy"),
+    queryFn: () => client.get<Configuration>("/private/routing/configuration", { accessToken }),
+    refetchInterval: refresh ? 15000 : false,
+  });
   const data = dashboard.data;
   const [detailId, setDetailId] = useState<string | null>(null);
   const detail = data?.instances.find((row) => row.deployment === detailId);
@@ -122,37 +129,25 @@ export default function RoutingMonitor() {
       `${formatNumber(percentage(metricTotal(data, "route_failures"), completed))} %`,
       "失败尝试 ÷ 已完成尝试",
     ],
-    ["输出令牌吞吐", `${formatNumber(metricTotal(data, "route_output"))} 令牌/秒`, "仅使用上游报告的用量"],
+    ["输出Token吞吐", `${formatNumber(metricTotal(data, "route_output"))} Token/秒`, "仅使用上游报告的用量"],
     ["同模型重试", formatNumber(metricTotal(data, "route_retries"), 0), "同一请求再次调用相同模型组"],
     ["备用调用成功率", `${formatNumber(percentage(fallbackSuccess, fallbacks))} %`, "成功备用尝试 ÷ 已完成备用尝试"],
   ];
-  const sourceStatus = (() => {
-    if (data?.state === "unconfigured") {
-      return "尚未配置监控源";
-    }
-    if (data?.state === "unavailable") {
-      return "监控源查询失败";
-    }
-    return "监控源已连接";
-  })();
   return (
     <Page>
-      <div className="flex flex-wrap items-center gap-2" aria-label="路由操作栏">
-        <Link
-          className="inline-flex h-9 items-center rounded-md border px-3 text-sm hover:underline focus-visible:outline-2 focus-visible:outline-ring"
-          href="/ui/router-settings/"
-        >
-          调整路由策略
-        </Link>
-        <Button variant="outline" disabled={dashboard.isFetching || state.isFetching} onClick={() => {
-          void dashboard.refetch(); void state.refetch();
-        }}>刷新</Button>
-      </div>
       <Tabs value={filter.view} onValueChange={(value) => void setFilter({ view: value as "observe" | "design" })}>
-        <TabsList>
-          <TabsTrigger value="observe">运行态势</TabsTrigger>
-          <TabsTrigger value="design">策略编排</TabsTrigger>
-        </TabsList>
+        <div className="flex flex-wrap items-center justify-between gap-2" aria-label="路由页面操作">
+          <TabsList>
+            <TabsTrigger value="observe">运行态势</TabsTrigger>
+            <TabsTrigger value="design">策略编排</TabsTrigger>
+          </TabsList>
+          <Link
+            className="inline-flex h-9 items-center rounded-md border px-3 text-sm hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+            href="/ui/router-settings/"
+          >
+            调整路由策略
+          </Link>
+        </div>
         <TabsContent value="design" className="pt-4">
           <RouteCanvas
             accessToken={accessToken}
@@ -269,7 +264,37 @@ export default function RoutingMonitor() {
               </Button>
             )}
           </div>
-          {(() => {
+                {filter.section === "policy" && (
+                  <section className="monitor-surface space-y-4 p-4" aria-label="已生效路由策略">
+                    <h2 className="font-semibold">路由策略</h2>
+                    {policy.isPending && <p role="status">正在读取已发布策略…</p>}
+                    {policy.isError && <p role="alert">路由配置读取失败，请检查服务和管理员权限。</p>}
+                    {policy.data && <>
+                      <dl className="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-3">
+                        {[
+                          ["当前负载均衡策略", strategies[state.data?.strategy ?? policy.data.settings.routing_strategy] ?? "自定义策略"],
+                          ["配置修订 / 已应用", `${policy.data.revision} / ${policy.data.applied_revision}`],
+                          ["同模型重试", `${policy.data.settings.num_retries} 次`],
+                          ["请求超时", `${policy.data.settings.timeout} 秒`],
+                          ["冷却阈值", `${policy.data.settings.allowed_fails} 次失败 · ${policy.data.settings.cooldown_time} 秒`],
+                          ["指标感知选路", state.isError ? "状态读取失败" : state.isPending ? "正在读取" : state.data?.metric_routing_registered ? "已生效" : state.data?.metric_routing_enabled ? "已配置，等待生效" : "未开启"],
+                        ].map(([label, value]) => <div key={label}><dt className="text-muted-foreground">{label}</dt><dd className="mt-1 font-medium">{value}</dd></div>)}
+                      </dl>
+                      {policy.data.sync_error && <p role="alert" className="text-sm text-destructive">{policy.data.sync_error}</p>}
+                      <div className="overflow-x-auto rounded-md border">
+                        <table className="w-full text-left text-sm">
+                          <thead className="bg-muted"><tr>{["已发布线路", "调用名", "均衡策略", "入口模型"].map((label) => <th key={label} className="p-2 font-medium">{label}</th>)}</tr></thead>
+                          <tbody>
+                            {policy.data.global_route_id && <tr className="border-t"><td className="p-2">全局模型路由</td><td className="p-2">{policy.data.global_route_id}</td><td className="p-2">{strategies[policy.data.settings.routing_strategy] ?? "自定义策略"}</td><td className="p-2">{policy.data.canvas?.nodes.filter((node) => (node.mode ?? "balanced") === "balanced").map((node) => node.model).join("、")}</td></tr>}
+                            {policy.data.lines.map((line) => <tr className="border-t" key={line.id}><td className="p-2">{line.name}</td><td className="p-2">{line.id}</td><td className="p-2">{strategies[line.routing_strategy] ?? "固定优先级"}</td><td className="p-2">{line.canvas.nodes.filter((node) => (node.mode ?? "balanced") === "balanced").map((node) => node.model).join("、")}</td></tr>)}
+                            {!policy.data.lines.length && !policy.data.global_route_id && <tr><td className="p-3 text-muted-foreground" colSpan={4}>尚未发布线路。当前请求使用上方的全局策略。</td></tr>}
+                          </tbody>
+                        </table>
+                      </div>
+                    </>}
+                  </section>
+                )}
+          {filter.section !== "policy" && (() => {
             if (dashboard.isPending) {
               return (
                 <p role="status" className="py-8">
@@ -287,55 +312,6 @@ export default function RoutingMonitor() {
             }
             return (
               <>
-                <section hidden={filter.section !== "policy"} className="space-y-3 py-2" aria-label="采集与策略状态">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <h2 className="text-lg font-semibold">
-                      {data?.state === "unconfigured" ? "路由策略" : sourceStatus}
-                    </h2>
-                    <p className="text-xs text-muted-foreground">最近刷新：{formatTime(data?.generated_at)}</p>
-                  </div>
-                  {state.isError ? (
-                    <p role="alert" className="text-sm text-destructive">
-                      策略状态读取失败，请刷新重试。
-                    </p>
-                  ) : (
-                    <div className="flex flex-wrap gap-x-6 gap-y-2 text-sm">
-                      <p>
-                        当前策略：
-                        <strong>
-                          {state.data?.strategy ? strategies[state.data.strategy] ?? "自定义策略" : "未加载"}
-                        </strong>
-                      </p>
-                      <p>
-                        指标感知路由：
-                        <strong>
-                          {(() => {
-                            if (state.data?.metric_routing_enabled) {
-                              if (state.data.metric_routing_registered) {
-                                return "已生效";
-                              }
-                              return "已配置，尚未生效";
-                            }
-                            return "未开启";
-                          })()}
-                        </strong>
-                      </p>
-                      <p>指标样本：{data?.metric_sample_count ?? 0} 个实例标签</p>
-                      <p>压力采样时间：{formatTime(data?.metric_source_at)}</p>
-                    </div>
-                  )}
-
-                  {data?.health_error && (
-                    <p role="alert" className="text-sm text-destructive">
-                      {data.health_error}
-                    </p>
-                  )}
-                  {data?.metrics.some((metric) => metric.state === "error") && (
-                    <p role="alert" className="text-sm text-destructive">
-                      部分指标查询失败，其他指标仍可使用。请在监控接入配置中检查对应映射。
-                    </p>
-                  )}
-                </section>
                 {data?.metrics.some((metric) => metric.series.length > 0) && (
                   <dl
                     hidden={filter.section !== "traffic"}
@@ -381,9 +357,9 @@ export default function RoutingMonitor() {
                                 "调用速率",
                                 "运行 / 排队",
                                 "排队时延",
-                                "首令牌时延",
+                                "首Token时延",
                                 "调用时延",
-                                "输出令牌吞吐",
+                                "输出Token吞吐",
                                 "操作",
                               ].map((title) => (
                                 <th className="whitespace-nowrap p-3 font-medium" key={title}>
@@ -423,7 +399,7 @@ export default function RoutingMonitor() {
                                     九十九分位 {formatNumber(row.values.route_latency99)} 秒
                                   </p>
                                 </td>
-                                <td className="p-3 tabular-nums">{formatNumber(row.values.route_output)} 令牌/秒</td>
+                                <td className="p-3 tabular-nums">{formatNumber(row.values.route_output)} Token/秒</td>
                                 <td className="p-3">
                                   <Button
                                     variant="outline"
@@ -474,7 +450,7 @@ export default function RoutingMonitor() {
                             ? reasons[detail.latest_event.reason] ?? "按当前配置策略选择"
                             : "尚无调用记录",
                         ],
-                        ["累计令牌用量", formatNumber(detail.values.route_tokens, 0)],
+                        ["累计Token用量", formatNumber(detail.values.route_tokens, 0)],
                         ["同模型重试", formatNumber(detail.values.route_retries, 0)],
                         ["失败调用", formatNumber(detail.values.route_failures, 0)],
                         ["最近失败原因", detail.latest_failure?.failure ?? "当前近期记录中无失败"],
@@ -704,7 +680,7 @@ export default function RoutingMonitor() {
                 {formatNumber(metricTotal(data, "route_client_requests"), 0)} 次。
               </p>
               <p>
-                分位时延不能跨实例直接求平均。首令牌时延仅统计流式输出出现正文、推理内容或工具调用的时间；非流式请求不会伪造首字指标。上游未返回用量时不推算令牌数。
+                分位时延不能跨实例直接求平均。首Token时延仅统计流式输出出现正文、推理内容或工具调用的时间；非流式请求不会伪造首字指标。上游未返回用量时不推算Token数。
               </p>
               <p>
                 已有监控源需采集网关 /metrics

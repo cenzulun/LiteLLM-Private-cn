@@ -1,16 +1,24 @@
 "use client";
-import { useState, useRef, type PointerEvent, type KeyboardEvent } from "react";
-import { ArrowRight, GripVertical, Plus, Minus, X, Maximize } from "lucide-react";
+import { useState, useRef, useEffect, useId, type PointerEvent, type KeyboardEvent, type FormEvent } from "react";
+import { ArrowRight, GripVertical, Plus, Minus, X, Maximize, Ellipsis } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
+import { Dialog, DialogTrigger, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import type { RoutingInstance } from "@/components/routing_monitor/types";
 import { formatNumber, strategies } from "@/components/routing_monitor/types";
-import { connectionError, defaultLayout, type Graph, type GraphEdge, type Position } from "./graph";
+import { arrangeGraph, connectionError, defaultLayout, visibleNodePosition, type Graph, type GraphNode, type GraphEdge, type Position, type RouteSettings } from "./graph";
 
 type Gesture =
   | { type: "pan"; start: Position; client: Position }
   | { type: "node"; id: string; start: Position; client: Position; anchor: boolean }
   | { type: "wire"; source: string };
-const clamp = (value: number) => Math.max(0, Math.min(3000, value));
+const clamp = (value: number) => Math.max(0, Math.min(100000, value));
+const policyNumbers = [
+  { key: 'num_retries', label: '同模型重试次数', min: 0, max: 10 },
+  { key: 'allowed_fails', label: '触发冷却失败次数', min: 1, max: 100 },
+  { key: 'cooldown_time', label: '故障冷却（秒）', min: 1, max: 3600 },
+  { key: 'retry_after', label: '重试间隔（秒）', min: 0, max: 120 },
+] as const;
 const directions: Record<string, Position> = {
   ArrowLeft: { x: -20, y: 0 },
   ArrowRight: { x: 20, y: 0 },
@@ -26,22 +34,89 @@ export default function GraphEditor({
   change,
   editable,
   strategy,
+  sessionAffinity = false,
+  onBalanceChange,
   instances,
+  models,
   kind = "fallback",
+  nodeParameters = true,
+  settings,
+  onSettingsChange,
+  onKindChange,
 }: {
   graph: Graph;
   change: (graph: Graph) => void;
   editable: boolean;
   strategy: string;
+  sessionAffinity?: boolean;
+  onBalanceChange?: (strategy: string, sessionAffinity: boolean) => void;
   instances: RoutingInstance[];
+  models: string[];
   kind?: GraphEdge["kind"];
+  nodeParameters?: boolean;
+  settings?: RouteSettings;
+  onSettingsChange?: (settings: RouteSettings) => void;
+  onKindChange?: (kind: GraphEdge['kind']) => void;
 }) {
+  const arrow = useId();
+  const [configuring, setConfiguring] = useState<string | null>(null);
+  const configNode = graph.nodes.find((node) => node.id === configuring);
+  const saveNodeConfiguration = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!editable) return;
+    const form = new FormData(event.currentTarget);
+    const numeric = (name: string) => form.get(name) ? Number(form.get(name)) : null;
+    if (configuring === "balance") onBalanceChange?.(String(form.get("strategy")), form.has("session_affinity"));
+    else if (configNode) {
+      const mode = form.get("mode") as GraphNode["mode"];
+      const replacement = { ...configNode, model: String(form.get("model")), mode,
+        num_retries: numeric("num_retries"), allowed_fails: numeric("allowed_fails"),
+        cooldown_time: numeric("cooldown_time"), retry_after: numeric("retry_after"),
+        timeout_seconds: numeric("timeout"), max_parallel_requests: numeric("parallel"),
+        priority: numeric("priority") ?? configNode.priority };
+      change({ ...graph, nodes: graph.nodes.map((node) => node.id === configNode.id ? replacement : node),
+        edges: mode === "detached" ? graph.edges.filter((edge) => edge.source !== configNode.id && edge.target !== configNode.id) : graph.edges });
+    } else if (settings && onSettingsChange) {
+      onSettingsChange({ ...settings, num_retries: Number(form.get("num_retries")), allowed_fails: Number(form.get("allowed_fails")),
+        cooldown_time: Number(form.get("cooldown_time")), retry_after: Number(form.get("retry_after")),
+        timeout: Number(form.get("timeout")), enable_weighted_failover: form.has("weighted") });
+    }
+    setConfiguring(null);
+  };
   const [zoom, setZoom] = useState(0.7);
   const [pan, setPan] = useState<Position>({ x: 0, y: 0 });
   const [from, setFrom] = useState<string | null>(null);
   const [wire, setWire] = useState<Position | null>(null);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState('');
+  const [adding, setAdding] = useState(false);
+  const [newModel, setNewModel] = useState('');
+  const addNode = () => {
+    const area = viewport.current;
+    const center = { x: ((area?.clientWidth ?? 1000) / 2 - pan.x) / zoom - 120, y: ((area?.clientHeight ?? 600) / 2 - pan.y) / zoom - 160 };
+    const node = { id: globalThis.crypto?.randomUUID?.() ?? `node-${Date.now()}`, model: newModel || models[0], mode: 'detached' as const, ...visibleNodePosition(graph, center) };
+    const next = { ...graph, nodes: [...graph.nodes, node] };
+    change(next);
+    const scale = Math.max(0.6, Math.min(1, zoom));
+    setZoom(scale);
+    setPan({ x: (area?.clientWidth ?? 1000) / 2 - (node.x + 120) * scale, y: (area?.clientHeight ?? 600) / 2 - (node.y + 160) * scale });
+    setAdding(false);
+    setNotice('节点已添加，点击负载均衡节点的“连接模型”后选择此节点，或将其连为备用。');
+  };
+  const selectBalance = () => { setFrom('balance'); setError(''); setNotice('请选择一个模型节点，点击“接入此处”完成均衡连接。'); };
   const viewport = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const area = viewport.current;
+    if (!area) return;
+    const wheel = (event: WheelEvent) => {
+      if ((event.target as Element).closest('input,select,textarea,[role="dialog"]')) return;
+      event.preventDefault();
+      if (event.ctrlKey || event.metaKey) setZoom((value) => Math.max(0.08, Math.min(1.5, value - event.deltaY * 0.002)));
+      else setPan((value) => ({ x: value.x - (event.shiftKey ? event.deltaY : event.deltaX), y: value.y - (event.shiftKey ? event.deltaX : event.deltaY) }));
+    };
+    area.addEventListener('wheel', wheel, { passive: false });
+    return () => area.removeEventListener('wheel', wheel);
+  }, []);
   const gesture = useRef<Gesture | null>(null);
   const layout = graph.layout ?? defaultLayout;
   const width = Math.max(
@@ -54,13 +129,29 @@ export default function GraphEditor({
     360,
     layout.entry.y + 120,
     layout.balance.y + 150,
-    ...graph.nodes.map((node) => node.y + 200),
+    ...graph.nodes.map((node) => node.y + 240),
   );
   const fit = () => {
     const area = viewport.current;
     if (!area) return;
-    setZoom(Math.max(0.2, Math.min(1, (area.clientWidth - 48) / width, (area.clientHeight - 48) / height)));
+    area.scrollTo({ top: 0, left: 0 });
+    const nodes = [...area.querySelectorAll<HTMLElement>('[data-route-node]')];
+    const contentWidth = Math.max(width, ...nodes.map((node) => node.offsetLeft + node.offsetWidth + 24));
+    const contentHeight = Math.max(height, ...nodes.map((node) => node.offsetTop + node.offsetHeight + 24));
+    setZoom(Math.max(0.08, Math.min(1, (area.clientWidth - 48) / contentWidth, (area.clientHeight - 48) / contentHeight)));
     setPan({ x: 24, y: 24 });
+  };
+  const arrange = () => {
+    const area = viewport.current;
+    const sizes = [...(area?.querySelectorAll<HTMLElement>('[data-route-model]') ?? [])].map((element) => ({ width: element.offsetWidth, height: element.offsetHeight }));
+    const next = arrangeGraph(graph, sizes);
+    change(next);
+    const contentWidth = Math.max(900, ...next.nodes.map((node) => node.x + 280));
+    const contentHeight = Math.max(400, ...next.nodes.map((node, index) => node.y + (sizes[index]?.height ?? 240) + 40));
+    setZoom(Math.max(0.08, Math.min(1, ((area?.clientWidth ?? 1000) - 48) / contentWidth, ((area?.clientHeight ?? 600) - 48) / contentHeight)));
+    setPan({ x: 24, y: 24 });
+    setFrom(null);
+    setError("");
   };
   const position = (event: { clientX: number; clientY: number }): Position => {
     const box = viewport.current!.getBoundingClientRect();
@@ -96,15 +187,20 @@ export default function GraphEditor({
     );
   };
   const connect = (source: string, target: string) => {
+    if (source === 'balance') {
+      change({ ...graph, nodes: graph.nodes.map((node) => node.id === target ? { ...node, mode: 'balanced' } : node) });
+      setFrom(null); setError(''); setNotice('已将节点接入负载均衡，校验并发布后生效。'); return;
+    }
     const edge = { source, target, kind };
     const problem = connectionError(graph, edge);
     if (problem) {
       setError(problem);
       return;
     }
-    change({ ...graph, edges: [...graph.edges, edge] });
+    change({ ...graph, nodes: graph.nodes.map((node) => node.id === target && node.mode === 'detached' ? { ...node, mode: 'backup' } : node), edges: [...graph.edges, edge] });
     setFrom(null);
     setError("");
+    setNotice('连接已加入草稿，校验并发布后生效。');
   };
   const startConnection = (event: PointerEvent<HTMLButtonElement>, source: string) => {
     event.stopPropagation();
@@ -158,6 +254,12 @@ export default function GraphEditor({
     capture(event.pointerId);
   };
   const canvasKeyboard = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.target === event.currentTarget && directions[event.key]) {
+      event.preventDefault();
+      const delta = directions[event.key];
+      setPan((value) => ({ x: value.x - delta.x, y: value.y - delta.y }));
+      return;
+    }
     if (event.key !== "Escape") return;
     cancel();
     setError("");
@@ -167,12 +269,23 @@ export default function GraphEditor({
     "absolute top-14 z-raised flex size-7 -translate-y-1/2 items-center justify-center rounded-full border-2 border-primary bg-background text-primary focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-40";
   return (
     <div className="min-w-0 space-y-3">
-      <div className="flex items-center justify-end gap-2" aria-label="画布视图操作">
+      <div className="flex flex-wrap items-center gap-2" aria-label="画布视图操作">
+        <Dialog open={adding} onOpenChange={setAdding}>
+          <DialogTrigger render={<Button variant="outline" size="sm" disabled={!editable || !models.length} />}><Plus className="size-4" />自定义添加节点</DialogTrigger>
+          <DialogContent>
+            <DialogHeader><DialogTitle>添加模型节点</DialogTitle><DialogDescription>同一模型可添加多个节点，各节点参数和连线独立。</DialogDescription></DialogHeader>
+            <label className="grid gap-2 text-sm">选择节点模型<select aria-label="新增节点模型" className="monitor-select" value={newModel || models[0] || ''} onChange={(event) => setNewModel(event.target.value)}>{models.map((model) => <option key={model}>{model}</option>)}</select></label>
+            <Button disabled={!models.length} onClick={addNode}>添加节点</Button>
+          </DialogContent>
+        </Dialog>
+        <label className="flex items-center gap-2 text-sm">连接类型<select aria-label="画布连接类型" className="monitor-select" value={kind} disabled={!editable || !onKindChange} onChange={(event) => onKindChange?.(event.target.value as GraphEdge['kind'])}><option value="fallback">调用失败后切换</option><option value="context">上下文超限后切换</option></select></label>
+        <span className="flex-1" />
+        <Button size="sm" variant="outline" disabled={!editable} onClick={arrange}>整理节点</Button>
         <Button
           size="icon-sm"
           variant="outline"
           aria-label="缩小画布"
-          onClick={() => setZoom(Math.max(0.2, zoom - 0.1))}
+          onClick={() => setZoom(Math.max(0.08, zoom - 0.1))}
         >
           <Minus className="size-4" />
         </Button>
@@ -190,6 +303,7 @@ export default function GraphEditor({
           适应画布
         </Button>
       </div>
+      {notice && <p role="status" className="text-sm text-emerald-700">{notice}</p>}
       {error && (
         <p role="alert" className="text-sm text-destructive">
           {error}
@@ -200,19 +314,20 @@ export default function GraphEditor({
         role="region"
         aria-label="路由画布"
         tabIndex={0}
-        className="route-canvas relative h-[min(68vh,780px)] min-h-[520px] touch-none resize-y overflow-hidden rounded-xl border cursor-grab active:cursor-grabbing"
+        className="route-canvas relative h-[min(74vh,900px)] min-h-[600px] touch-none resize-y overflow-hidden rounded-xl border cursor-grab active:cursor-grabbing"
         onPointerDown={beginPan}
         onPointerMove={pointerMove}
         onPointerUp={finish}
         onPointerCancel={cancel}
         onKeyDown={canvasKeyboard}
       >
+        <div className="absolute inset-0 overflow-clip">
         {from && (
           <div
             role="status"
             className="absolute right-3 top-3 z-floating flex items-center gap-3 rounded-lg bg-blue-50 px-3 py-2 text-sm text-blue-800 dark:bg-blue-950 dark:text-blue-200"
           >
-            选择备用模型的输入端点
+            {from === 'balance' ? '选择要接入均衡的节点，点击“接入此处”' : `已选择 ${graph.nodes.find((node) => node.id === from)?.model ?? ''}，请点击目标节点“接入此处”`}
             <Button variant="ghost" size="sm" onClick={cancel}>
               取消连接
             </Button>
@@ -221,18 +336,12 @@ export default function GraphEditor({
         <div
           className="absolute origin-top-left"
           data-route-scene
-          style={{ width: 3400, height: 3400, transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }}
+          style={{ width: Math.max(width + 300, 3400), height: Math.max(height + 300, 3400), transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }}
         >
-          <svg className="pointer-events-none absolute inset-0" width={3400} height={3400} aria-hidden="true">
+          <svg className="pointer-events-none absolute inset-0" width={Math.max(width + 300, 3400)} height={Math.max(height + 300, 3400)} aria-hidden="true">
             <defs>
-              <marker id="route-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+              <marker id={arrow} markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
                 <path d="M0,0 L8,4 L0,8" fill="#2563eb" />
-              </marker>
-              <marker id="fallback-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
-                <path d="M0,0 L8,4 L0,8" fill="#b45309" />
-              </marker>
-              <marker id="context-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
-                <path d="M0,0 L8,4 L0,8" fill="#7c3aed" />
               </marker>
             </defs>
             <path
@@ -243,16 +352,16 @@ export default function GraphEditor({
               fill="none"
               stroke="#2563eb"
               strokeWidth={2}
-              markerEnd="url(#route-arrow)"
+              markerEnd={`url(#${arrow})`}
             />
-            {graph.nodes.map((node) => (
+            {graph.nodes.filter((node) => !node.mode || node.mode === 'balanced').map((node) => (
               <path
                 key={node.id}
                 d={curve({ x: layout.balance.x + 175, y: layout.balance.y + 45 }, { x: node.x, y: node.y + 56 })}
                 fill="none"
-                stroke="#93b4e8"
-                strokeWidth={1.5}
-                markerEnd="url(#route-arrow)"
+                stroke="#2563eb"
+                strokeWidth={2}
+                markerEnd={`url(#${arrow})`}
               />
             ))}
             {graph.edges.map((edge, index) => {
@@ -264,13 +373,12 @@ export default function GraphEditor({
                   <path
                     d={curve({ x: source.x + 240, y: source.y + 56 }, { x: target.x, y: target.y + 56 })}
                     fill="none"
-                    stroke={edge.kind === "fallback" ? "#b45309" : "#7c3aed"}
-                    strokeWidth={2.5}
-                    strokeDasharray={edge.kind === "context" ? "6 4" : undefined}
-                    markerEnd={`url(#${edge.kind === "fallback" ? "fallback" : "context"}-arrow)`}
+                    stroke="#2563eb"
+                    strokeWidth={2}
+                    markerEnd={`url(#${arrow})`}
                   />
                   <text x={source.x + 245} y={source.y + 44} fill="var(--foreground)" fontSize={11}>
-                    备用{" "}
+                    {edge.kind === "fallback" ? "备用 " : "超限备用 "}
                     {
                       graph.edges
                         .slice(0, index + 1)
@@ -305,7 +413,10 @@ export default function GraphEditor({
             onKeyDown={(event) => moveKeyboard(event, "entry", layout.entry, true)}
           >
             <p className="font-semibold">请求入口</p>
-            <p className="mt-1 text-xs text-blue-100">按请求模型名匹配</p>
+            <p className="mt-1 text-xs text-blue-100">接收线路调用</p>
+            <Button size="icon-sm" variant="ghost" className="absolute right-1 top-1" aria-label="配置请求入口"
+              disabled={!settings} onPointerDown={(event) => event.stopPropagation()} onClick={() => setConfiguring("entry")}><Ellipsis /></Button>
+
           </div>
           <div
             data-route-node
@@ -320,8 +431,10 @@ export default function GraphEditor({
               <ArrowRight className="size-4" />
               负载均衡
             </p>
-            <p className="mt-2 text-sm">{strategies[strategy] ?? "当前策略"}</p>
-            <p className="mt-2 text-xs">在同模型健康副本中选择</p>
+            <Button size="icon-sm" variant="ghost" className="absolute right-1 top-1" aria-label="配置负载均衡"
+              disabled={!onBalanceChange} onPointerDown={(event) => event.stopPropagation()} onClick={() => setConfiguring("balance")}><Ellipsis /></Button>
+            <p className="mt-2 text-sm">{strategy === "priority" ? "固定优先级" : strategies[strategy] ?? "当前策略"}</p>
+            <Button size="sm" variant="outline" className="mt-3 w-full" disabled={!editable} onPointerDown={(event) => event.stopPropagation()} onClick={selectBalance}>连接模型</Button>
           </div>
           {graph.nodes.map((node) => {
             const rows = instances.filter((row) => row.model === node.model),
@@ -336,8 +449,9 @@ export default function GraphEditor({
                 style={{ left: node.x, top: node.y, width: 240 }}
                 tabIndex={editable ? 0 : -1}
                 aria-label={`模型节点 ${node.model}`}
+                data-route-model={node.id}
                 onPointerDown={(event) => {
-                  if (!(event.target as Element).closest("button")) beginNode(event, node.id, node);
+                  if (!(event.target as Element).closest("button,input,select,label")) beginNode(event, node.id, node);
                 }}
                 onKeyDown={(event) => moveKeyboard(event, node.id, node)}
               >
@@ -374,7 +488,7 @@ export default function GraphEditor({
                   aria-label={`拖动模型 ${node.model}`}
                   onPointerDown={(event) => beginNode(event, node.id, node)}
                 >
-                  <span className="flex items-center gap-2 text-xs font-medium">
+                  <span className="mr-auto flex items-center gap-2 text-xs font-medium">
                     <GripVertical className="size-4" />
                     模型组
                   </span>
@@ -394,11 +508,18 @@ export default function GraphEditor({
                   >
                     <X className="size-3" />
                   </button>
+                  {nodeParameters && <Button size="icon-sm" variant="ghost" aria-label={`配置节点 ${node.model}`}
+                    onPointerDown={(event) => event.stopPropagation()} onClick={() => setConfiguring(node.id)}><Ellipsis /></Button>}
                 </div>
                 <div className="space-y-2 p-3">
-                  <p className="truncate text-sm font-semibold" title={node.model}>
-                    {node.model}
+                  <p className="truncate text-sm font-semibold" title={node.model}>{node.model}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {{ detached: '未接入执行链', backup: '备用节点', balanced: '已连接负载均衡' }[node.mode ?? 'balanced']} · {node.id.slice(-8)}
                   </p>
+                  {(!node.mode || node.mode === 'balanced') && <Button size="sm" variant="ghost" disabled={!editable} onClick={() => {
+                    change({ ...graph, nodes: graph.nodes.map((item) => item.id === node.id ? { ...item, mode: 'detached' } : item), edges: graph.edges.filter((edge) => edge.source !== node.id && edge.target !== node.id) });
+                    setNotice('已断开均衡连接，节点保留在画布中。');
+                  }}>断开均衡连接</Button>}
                   <p className="text-xs text-muted-foreground">
                     {rows.length} 个副本 ·{" "}
                     <span className={healthy ? "text-emerald-700 dark:text-emerald-400" : ""}>
@@ -439,7 +560,69 @@ export default function GraphEditor({
             );
           })}
         </div>
+        </div>
       </div>
+      <Dialog open={configuring !== null} onOpenChange={(open) => { if (!open) setConfiguring(null); }}>
+        {configuring && <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{configuring === "entry" ? "请求入口参数" : configuring === "balance" ? "负载均衡参数" : `${configNode?.model} · 节点参数`}</DialogTitle>
+            <DialogDescription>{configuring === "entry" && !onSettingsChange ? "当前线路沿用全局入口参数，可在全局模型路由或各模型节点配置。" : "保存至当前线路草稿，校验并发布后生效。"}</DialogDescription>
+          </DialogHeader>
+          <form className="space-y-4" onSubmit={saveNodeConfiguration}>
+            {configuring === "balance" ? <>
+              <label className="grid gap-2 text-sm">负载均衡策略
+                <select name="strategy" className="monitor-select" defaultValue={strategy} disabled={!editable}>
+                  {["smart-load-balance", "simple-shuffle", "least-busy", "latency-based-routing", "usage-based-routing-v2", ...(onSettingsChange ? [] : ["priority"])].map((value) => <option key={value} value={value}>{value === "priority" ? "固定优先级" : strategies[value]}</option>)}
+                </select>
+              </label>
+              <p className="text-xs text-muted-foreground">智能负载均衡优先选择运行与排队压力最低的副本。缺少完整采样时，按最少在途请求选择。</p>
+              <div className="space-y-2 border-t pt-3">
+                <label className="flex items-center justify-between gap-3 text-sm">
+                  <span>会话亲和</span>
+                  <Switch name="session_affinity" defaultChecked={sessionAffinity} disabled={!editable} />
+                </label>
+                <p className="text-xs text-muted-foreground">开启后，同一密钥与线路下，相同 X-Session-ID 优先复用可用副本。关闭或未提供 ID 时按所选均衡策略执行。</p>
+              </div>
+            </> : <>
+              {configNode && <div className="grid grid-cols-2 gap-3">
+                <label className="grid gap-2 text-sm">节点模型
+                  <select name="model" className="monitor-select" defaultValue={configNode.model} disabled={!editable}>
+                    {[...new Set([configNode.model, ...models])].map((model) => <option key={model}>{model}</option>)}
+                  </select>
+                </label>
+                <label className="grid gap-2 text-sm">节点模式
+                  <select name="mode" className="monitor-select" defaultValue={configNode.mode ?? "balanced"} disabled={!editable}>
+                    <option value="balanced">参与负载均衡</option><option value="backup">仅作为备用</option><option value="detached">未接入</option>
+                  </select>
+                </label>
+              </div>}
+              <div className="grid grid-cols-2 gap-3">
+                {policyNumbers.map((field) => <label key={field.key} className="grid gap-2 text-sm">{field.label}
+                  <input name={field.key} type="number" className="monitor-select" min={field.min} max={field.max}
+                    defaultValue={configNode ? configNode[field.key] ?? "" : settings?.[field.key]} required={!configNode}
+                    placeholder="沿用入口默认值" disabled={!editable || (!configNode && !onSettingsChange)} />
+                </label>)}
+                <label className="grid gap-2 text-sm">请求超时（秒）
+                  <input name="timeout" type="number" className="monitor-select" min={1} max={3600} required={!configNode}
+                    defaultValue={configNode ? configNode.timeout_seconds ?? "" : settings?.timeout} placeholder="沿用模型配置"
+                    disabled={!editable || (!configNode && !onSettingsChange)} />
+                </label>
+                {configNode && <label className="grid gap-2 text-sm">副本最大并发请求数
+                  <input name="parallel" type="number" className="monitor-select" min={1} max={10000} defaultValue={configNode.max_parallel_requests ?? ""} placeholder="沿用模型配置" disabled={!editable} />
+                </label>}
+                {configNode && strategy === "priority" && <label className="grid gap-2 text-sm">节点优先级
+                  <input name="priority" type="number" className="monitor-select" min={1} max={1000} defaultValue={configNode.priority ?? 1} required disabled={!editable} />
+                </label>}
+              </div>
+              {!configNode && <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="weighted" defaultChecked={settings?.enable_weighted_failover} disabled={!editable || !onSettingsChange} />按权重处理故障切换</label>}
+            </>}
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="outline" onClick={() => setConfiguring(null)}>关闭</Button>
+              {(configuring !== "entry" || onSettingsChange) && <Button type="submit" disabled={!editable}>保存节点配置</Button>}
+            </div>
+          </form>
+        </DialogContent>}
+      </Dialog>
     </div>
   );
 }

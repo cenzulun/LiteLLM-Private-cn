@@ -145,8 +145,6 @@ export default function MotorModule() {
   if (auth.isLoading || !auth.isAuthorized) return <LoadingScreen />;
   return (
     <Page>
-      {!readOnly && <div className="flex justify-start"><Button variant="outline" onClick={startCreating}>新增连接</Button></div>}
-
       {list.error && (
         <p role="alert" className="mb-5 text-sm text-destructive">
           {extractProxyErrorMessage(list.error)}{" "}
@@ -166,12 +164,23 @@ export default function MotorModule() {
         </p>
       )}
       {list.isPending && <p>正在加载连接…</p>}
+      <details className="mb-4 rounded-lg border bg-blue-50/50 p-4 text-sm" open={!connection}>
+        <summary className="cursor-pointer font-medium">调度接入与使用步骤</summary>
+        <ol className="mt-3 grid gap-3 lg:grid-cols-4">
+          <li><strong>一、保存连接</strong><p className="mt-1 text-muted-foreground">填写调度服务地址及调度密钥。这里使用调度服务的密钥，模型原服务的密钥由引擎侧配置。</p></li>
+          <li><strong>二、登记引擎副本</strong><p className="mt-1 text-muted-foreground">同一连接登记相同模型的可达引擎端点，检查调度状态为已就绪。</p>{connection && <Button variant="link" onClick={() => void setTab('instances')}>前往实例纳管</Button>}</li>
+          <li><strong>三、绑定网关模型</strong><p className="mt-1 text-muted-foreground">设置业务模型别名并绑定。网关会把此别名转发到当前调度服务。</p>{connection && <Button variant="link" onClick={() => void setTab('models')}>前往网关接入与测试</Button>}</li>
+          <li><strong>四、授权并调用</strong><p className="mt-1 text-muted-foreground">创建调用密钥并授权业务模型别名，业务请求发给网关。请求经过网关、调度服务，再到引擎副本。</p><Button variant="link" render={<a href="/ui/api-keys/" />}>创建调用密钥</Button></li>
+        </ol>
+        <p className="mt-3 text-muted-foreground">状态与指标页自动展示调度吞吐、排队和运行请求；实例纳管页展示副本。仅保存连接不会改变现有模型的流量，业务需调用已绑定的模型别名。</p>
+      </details>
       {!list.isPending && (creating || !connection) && (
         <section className="rounded-xl border p-5">
           <ConnectionForm
             key="new"
             busy={busy}
             readOnly={readOnly}
+            onCancel={list.data?.connections.length ? () => setCreating(false) : undefined}
             onSave={(draft) => void save(draft)}
             onTest={(draft) =>
               void run(
@@ -209,6 +218,9 @@ export default function MotorModule() {
               检查连接
             </Button>
           </div>
+          <p className="mb-5 text-sm text-muted-foreground">
+            使用顺序：先保存调度服务连接并检查状态，再到“实例纳管”登记 vLLM-Ascend 副本；连接就绪后，本页自动显示调度状态、排队、吞吐和实例详情。
+          </p>
           <Tabs value={tab} onValueChange={(value) => void setTab(value as typeof tab)}>
             <div className="overflow-x-auto pb-2">
               <TabsList variant="line">
@@ -256,9 +268,9 @@ export default function MotorModule() {
                       ["运行请求", fmt(metrics.data?.running)],
                       ["排队请求", fmt(metrics.data?.waiting)],
                       ["缓存占用", fmt(metrics.data?.cache_percent, "%")],
-                      ["输入吞吐", fmt(metrics.data?.input_tps, " token/s")],
-                      ["输出吞吐", fmt(metrics.data?.output_tps, " token/s")],
-                      ["完成请求", fmt(metrics.data?.requests_per_second, " 次/s")],
+                      ["输入吞吐", fmt(metrics.data?.input_tps, " Token/秒")],
+                      ["输出吞吐", fmt(metrics.data?.output_tps, " Token/秒")],
+                      ["完成请求", fmt(metrics.data?.requests_per_second, " 次/秒")],
                     ].map(([label, value]) => (
                       <div key={label} className="p-4">
                         <dt className="text-sm text-muted-foreground">{label}</dt>
@@ -493,7 +505,7 @@ export default function MotorModule() {
                 >
                   <h2 className="font-semibold">推理连通性测试</h2>
                   <p className="text-sm text-muted-foreground">
-                    直接验证调度服务到引擎的链路，每次最多生成 32 个令牌。网关鉴权需使用业务调用密钥单独验收。
+                    直接验证调度服务到引擎的链路，每次最多生成 32 个Token。网关鉴权需使用业务调用密钥单独验收。
                   </p>
                   <label className="grid gap-2 text-sm">
                     测试提示词
@@ -513,6 +525,7 @@ export default function MotorModule() {
                 connection={connection}
                 readOnly={readOnly}
                 busy={busy}
+                onCreate={startCreating}
                 onSave={(draft) => void save(draft)}
                 onTest={(draft) =>
                   void run(

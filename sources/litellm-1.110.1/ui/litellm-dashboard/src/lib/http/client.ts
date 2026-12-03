@@ -127,6 +127,7 @@ export interface ApiClientConfig {
 export interface ApiClient {
   request<T = any>(method: HttpMethod, path: string, options?: RequestOptions): Promise<T>;
   get<T = any>(path: string, options?: RequestOptions): Promise<T>;
+  getStream(path: string, options?: RequestOptions): Promise<ReadableStream<Uint8Array>>;
   getBlob(path: string, options?: RequestOptions): Promise<Blob>;
   post<T = any>(path: string, options?: RequestOptions): Promise<T>;
   put<T = any>(path: string, options?: RequestOptions): Promise<T>;
@@ -215,7 +216,16 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
     return response.blob();
   }
 
+  async function getStream(path: string, options: RequestOptions = {}): Promise<ReadableStream<Uint8Array>> {
+    const response = await fetchChecked("GET", path, options);
+    if (!response.body || !response.headers.get("content-type")?.startsWith("text/event-stream")) {
+      throw new ApiError("未收到流式响应", response.status, null);
+    }
+    return response.body;
+  }
+
   return {
+    getStream,
     request,
     get: (path, options) => request("GET", path, options),
     getBlob,

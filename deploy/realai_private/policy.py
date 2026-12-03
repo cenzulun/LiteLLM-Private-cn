@@ -7,9 +7,12 @@ from realai_private.network import endpoint_error
 
 DOMESTIC_MODEL: Final = re.compile(r"(?:^|[/_-])(deepseek|qwen|kimi|glm)(?:[\w./-]*$)", re.I)
 ALLOWED_PROVIDERS: Final = frozenset(("openai", "openai_like", "hosted_vllm", "vllm", "deepseek", "dashscope", "moonshot", "zai", "bigmodel", "auto_router"))
+GLOBAL_ROUTE_ID: Final = "global-model-route"
 
 
 def model_write_error(payload: Mapping[str, object], *, creating: bool) -> str | None:
+    if payload.get("model_name") == GLOBAL_ROUTE_ID:
+        return f"{GLOBAL_ROUTE_ID} 是全局模型路由的调用名，请使用其他模型名。"
     params = payload.get("litellm_params")
     if not isinstance(params, Mapping):
         return "请填写模型连接参数" if creating else None

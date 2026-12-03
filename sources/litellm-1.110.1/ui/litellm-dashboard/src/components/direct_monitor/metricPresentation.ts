@@ -18,6 +18,12 @@ export function metricTone(metric: Metric, source: Status, settings?: Source) {
         engine_waiting: settings.queue_threshold,
         engine_cache: settings.cache_threshold,
         engine_ttft: settings.latency_threshold,
+        npu_utilization: settings.npu_utilization_threshold ?? 95,
+        npu_utilization_max: settings.npu_utilization_threshold ?? 95,
+        npu_memory_usage: settings.npu_memory_threshold ?? 90,
+        npu_memory_usage_max: settings.npu_memory_threshold ?? 90,
+        npu_temperature: settings.npu_temperature_threshold ?? 85,
+        npu_power_max: settings.npu_power_threshold ?? 400,
       } as Record<string, number>
     )[metric.key];
   if (threshold !== undefined)

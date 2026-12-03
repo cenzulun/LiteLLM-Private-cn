@@ -70,6 +70,7 @@ export type RoutingState = {
   metric_routing_last_reason?: string;
 };
 export const strategies: Record<string, string> = {
+  "smart-load-balance": "智能负载均衡",
   "latency-based-routing": "历史时延路由",
   "simple-shuffle": "随机均衡",
   "least-busy": "最少繁忙",
@@ -78,6 +79,8 @@ export const strategies: Record<string, string> = {
   priority: "优先级路由",
 };
 export const reasons: Record<string, string> = {
+  session_affinity: "会话亲和",
+  least_busy_no_pressure: "缺少完整实时压力数据，按最少在途请求选择",
   pressure: "运行与排队压力最低",
   latency_no_data: "监控无新鲜样本，按历史时延选择",
   latency_unmatched: "实例标签未匹配，按历史时延选择",

@@ -13,9 +13,9 @@ export type ChartTooltipProps = Pick<
 export type ChartTooltipComponent = React.ComponentType<ChartTooltipProps>;
 
 const CATEGORY_LABELS: Record<string, string> = {
-  prompt_tokens: "输入令牌", completion_tokens: "输出令牌", total_tokens: "令牌总数",
+  prompt_tokens: "输入Token", completion_tokens: "输出Token", total_tokens: "Token总数",
   successful_requests: "成功请求", failed_requests: "失败请求", api_requests: "接口请求",
-  cache_read_input_tokens: "缓存读取令牌", cache_creation_input_tokens: "缓存写入令牌",
+  cache_read_input_tokens: "缓存读取Token", cache_creation_input_tokens: "缓存写入Token",
   spend: "费用", avg_response_time_ms: "平均响应时间（毫秒）",
   total_response_time_ms: "响应时间总计（毫秒）", total_timed_requests: "有时延记录的请求数",
 };

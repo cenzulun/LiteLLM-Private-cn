@@ -125,8 +125,8 @@ export const getKeyTableColumns = (
     header: ({ column }) => (
       <DataTableSortHeader column={column} title={t("apiKeys.keyTableColumns.columns.key")} variant="header-cycle" />
     ),
-    size: 350,
-    minSize: 300,
+    size: 230,
+    minSize: 190,
     enableSorting: true,
     cell: ({ row }) => {
       const status = getKeyStatus(row.original, t);

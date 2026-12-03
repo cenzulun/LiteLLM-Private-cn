@@ -9,7 +9,7 @@ import useAuthorized from "@/app/(dashboard)/hooks/useAuthorized";
 import useCan from "@/app/(dashboard)/hooks/useCan";
 import { parseTeamAdminEditableFields } from "@/components/team/teamAdminEditAccess";
 import { formatNumberWithCommas } from "@/utils/dataUtils";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ParseKeys } from "i18next";
 import { Trans, useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -22,6 +22,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { SimpleTooltip } from "@/components/ui/tooltip";
+import RoutingLineSelect from "@/components/VirtualKeysPage/RoutingLineSelect";
 import { MultiSelect, type MultiSelectOption } from "@/components/shared/MultiSelect";
 import { PaginatedSearchSelect } from "@/components/shared/PaginatedSearchSelect";
 import { SearchSelect, type SearchSelectOption } from "@/components/shared/SearchSelect";
@@ -80,6 +81,7 @@ import {
   keyCreateServiceAccountCall,
   modelAvailableCall,
   proxyBaseUrl,
+  getPrivateRoutingLinesCall,
   userFilterUICall,
 } from "../networking";
 import CreatedKeyDisplay from "../shared/CreatedKeyDisplay";
@@ -241,6 +243,12 @@ export const fetchUserModels = async (
  */
 const CreateKey: React.FC<CreateKeyProps> = ({ team, teams, data, addKey, autoOpenCreate, prefillData }) => {
   const { accessToken, userId: userID, userRole, premiumUser } = useAuthorized();
+  const { data: privateRoutingLines } = useQuery({
+    queryKey: ["private-routing-lines", accessToken],
+    queryFn: () => getPrivateRoutingLinesCall(accessToken!),
+    enabled: Boolean(accessToken),
+    staleTime: 0,
+  });
   const term = useTerminology();
   const { t } = useTranslation();
   const keyTypeOptions = KEY_TYPE_OPTIONS.map((option) => ({
@@ -688,7 +696,7 @@ const CreateKey: React.FC<CreateKeyProps> = ({ team, teams, data, addKey, autoOp
     ...(selectedProjectId === null && !selectedCreateKeyTeam
       ? [{ value: "all-proxy-models", label: t("createKey.models.allProxyModels") }]
       : []),
-    ...modelsToPick.map((model) => ({
+    ...modelsToPick.filter((model) => !(privateRoutingLines?.lines ?? []).some((line) => line.id === model || model.startsWith(line.id + "__"))).map((model) => ({
       value: model,
       label: getModelDisplayName(model),
       disabled: hasAllModelsSentinel(selectedModels),
@@ -982,11 +990,11 @@ const CreateKey: React.FC<CreateKeyProps> = ({ team, teams, data, addKey, autoOp
                       <MultiSelect
                         id={control.id}
                         options={modelOptions}
-                        value={(control.value as string[] | undefined) ?? []}
+                        value={((control.value as string[] | undefined) ?? []).filter((name) => !(privateRoutingLines?.lines ?? []).some((line) => line.id === name))}
                         placeholder={t("createKey.models.placeholder")}
                         disabled={keyType === "management" || keyType === "read_only"}
                         onValueChange={(values) => {
-                          control.onChange(values);
+                          control.onChange([...values, ...selectedModels.filter((name) => (privateRoutingLines?.lines ?? []).some((line) => line.id === name))]);
                           if (values.includes("all-team-models")) {
                             form.setValue("models", ["all-team-models"]);
                           } else if (values.includes("all-proxy-models")) {
@@ -996,6 +1004,8 @@ const CreateKey: React.FC<CreateKeyProps> = ({ team, teams, data, addKey, autoOp
                       />
                     )}
                   </MountedFormField>
+
+                  <div className="mt-4"><RoutingLineSelect accessToken={accessToken} value={selectedModels} onChange={(values) => form.setValue("models", values)} disabled={keyType === "management" || keyType === "read_only"} /></div>
 
                   <MountedFormField
                     label={

@@ -121,7 +121,8 @@ class ScheduleTests(unittest.TestCase):
                  'prometheus': {'metrics': [], 'note': '未配置'}, 'limitations': []}
         content = json.dumps({'summary': '按要求分析排队与延迟', 'findings': [], 'actions': [], 'limitations': []})
         response = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=content))])
-        router = SimpleNamespace(acompletion=AsyncMock(return_value=response))
+        router = SimpleNamespace(acompletion=AsyncMock(return_value=response),
+                                 registry=lambda: SimpleNamespace(deployments=lambda: []))
         with patch('realai_private.reports.analysis_models', return_value=['Qwen']), patch.object(proxy_server, 'llm_router', router), \
              patch('realai_private.reports.collect_facts', new=AsyncMock(return_value=facts)):
             asyncio.run(execute(self.store.claim(), self.store))

@@ -70,7 +70,7 @@ class ReportFixTests(unittest.TestCase):
         from litellm.proxy import proxy_server
         facts = {'gateway': {'rows': [], 'note': ''}, 'direct': [], 'routing': [],
                  'prometheus': {'metrics': [], 'note': ''}, 'limitations': []}
-        cases = [('', 'stop', '未返回可见分析正文'), ('被截断', 'length', '被截断'),
+        cases = [('', 'stop', '未返回可见分析正文'), ('被截断', 'length', '仍未生成完整报告'),
                  ('{"summary":"缺少结构"}', 'stop', '返回格式不符合报告要求'),
                  ('当前所选时段没有保留足够的指标样本，无法判断具体模型是否发生排队或响应延迟。建议继续采集并检查数据覆盖范围。', 'stop', None),
                  ('```json\n' + json.dumps({'summary': '有效分析', 'findings': [], 'actions': [], 'limitations': []}) + '\n```', 'stop', None)]
@@ -79,7 +79,8 @@ class ReportFixTests(unittest.TestCase):
                 self.create()
                 job = self.store.claim()
                 response = SimpleNamespace(choices=[SimpleNamespace(finish_reason=reason, message=SimpleNamespace(content=content))])
-                router = SimpleNamespace(acompletion=AsyncMock(return_value=response))
+                router = SimpleNamespace(acompletion=AsyncMock(return_value=response),
+                                         registry=lambda: SimpleNamespace(deployments=lambda: []))
                 with patch('realai_private.reports.collect_facts', new=AsyncMock(return_value=facts)), patch.object(proxy_server, 'llm_router', router):
                     asyncio.run(execute(job, self.store))
                 row = self.store.get(job['id'])

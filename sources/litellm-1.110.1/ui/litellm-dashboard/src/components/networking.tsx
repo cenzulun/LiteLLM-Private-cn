@@ -3033,6 +3033,9 @@ export const getRouterSettingsCall = async (accessToken: string) => {
   }
 };
 
+export const getPrivateRoutingLinesCall = async (accessToken: string): Promise<{ lines: { id: string; name: string }[] }> =>
+  apiClient.get("/private/routing/lines", { accessToken });
+
 export const getCacheSettingsCall = async (accessToken: string) => {
   try {
     const data = await apiClient.get(`/cache/settings`, { accessToken });

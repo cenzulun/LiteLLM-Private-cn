@@ -9,6 +9,7 @@ import time
 import httpx
 from fastapi import APIRouter, HTTPException, Query
 
+from realai_private.history_range import history_bounds
 from realai_private.monitor_config import Actor, Configuration, require_admin
 from realai_private.routing_telemetry import EventJournal, deployment_identity, endpoint_identity
 from realai_private.routing import _endpoint_labels, unique_pressure
@@ -36,10 +37,10 @@ ROUTING_METRICS = (
     ("route_fallback_success", "成功备用调用次数", "次", total("realai_route_fallbacks_total", 'outcome="success"', group="requested_model,model,deployment")),
     ("route_latency95", "调用时延第九十五百分位", "秒", quantile("realai_route_duration_seconds", 0.95)),
     ("route_latency99", "调用时延第九十九百分位", "秒", quantile("realai_route_duration_seconds", 0.99)),
-    ("route_ttft95", "首令牌时延第九十五百分位", "秒", quantile("realai_route_first_token_seconds", 0.95)),
-    ("route_output", "输出令牌吞吐", "令牌/秒", total("realai_route_tokens_total", 'direction="output"', operation="rate", window="5m")),
-    ("route_input", "输入令牌吞吐", "令牌/秒", total("realai_route_tokens_total", 'direction="input"', operation="rate", window="5m")),
-    ("route_tokens", "累计令牌用量", "令牌", total("realai_route_tokens_total")),
+    ("route_ttft95", "首Token时延第九十五百分位", "秒", quantile("realai_route_first_token_seconds", 0.95)),
+    ("route_output", "输出Token吞吐", "Token/秒", total("realai_route_tokens_total", 'direction="output"', operation="rate", window="5m")),
+    ("route_input", "输入Token吞吐", "Token/秒", total("realai_route_tokens_total", 'direction="input"', operation="rate", window="5m")),
+    ("route_tokens", "累计Token用量", "Token", total("realai_route_tokens_total")),
     ("route_inflight", "网关在途调用数", "次", total("realai_route_inflight", operation="")),
     ("route_selections", "实例选择次数", "次", total("realai_route_selections_total", group="model,deployment,reason")),
     ("route_client_requests", "客户端请求数", "次", total("realai_gateway_requests_total", group="model,outcome")),
@@ -127,7 +128,8 @@ def matched_engine_value(metrics, key, row, registry_rows):
 
 
 def registry_inventory(active):
-    rows = active.registry().deployments() if active else []
+    from realai_private.deployment_visibility import visible_deployments
+    rows = visible_deployments(active.registry().deployments()) if active else []
     result = []
     for row in rows:
         params = row.get("litellm_params") or {}
@@ -170,6 +172,21 @@ async def runtime_inventory(active):
 
 def routing_dashboard_router():
     router = APIRouter(prefix="/private/routing-monitor", tags=["路由运行观测"])
+
+    @router.get("/line-activity")
+    async def line_activity(actor: Actor, lines: str = Query(..., max_length=6600),
+                            minutes: int = Query(60, ge=1, le=10080),
+                            start_at: int | None = None, end_at: int | None = None):
+        require_admin(actor)
+        bounds = history_bounds(start_at, end_at)
+        identifiers = tuple(dict.fromkeys(lines.split(",")))
+        if len(identifiers) > 101 or any(not 1 <= len(identifier) <= 64 for identifier in identifiers):
+            raise HTTPException(422, "线路标识无效")
+        try:
+            rows = await asyncio.to_thread(EventJournal().line_activity, identifiers, minutes, bounds)
+        except (OSError, sqlite3.Error):
+            raise HTTPException(503, "无法读取线路调用记录") from None
+        return {"rows": rows}
 
     @router.get("/dashboard")
     async def dashboard(configuration: Configuration, actor: Actor,
@@ -238,7 +255,7 @@ def routing_dashboard_router():
                 "events": events, "events_error": events_error, "health_error": health_error, "journal_summary": journal_summary,
                 **alerts,
                 "metric_source_at": getattr(strategy, "last_sample_at", None), "metric_sample_count": getattr(strategy, "sample_count", 0),
-                "scope": "当前筛选范围内的上游调用尝试；客户端请求按模型统计。五分钟速率与分位时延，次数与令牌累计使用所选时间范围。",
+                "scope": "当前筛选范围内的上游调用尝试；客户端请求按模型统计。五分钟速率与分位时延，次数与Token累计使用所选时间范围。",
                 "journal_limit": "近期记录最多返回一百条，保留三十天且总量不超过两万条；不保存提示词、回复正文或密钥。"}
 
     @router.get("/history")

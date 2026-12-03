@@ -170,7 +170,7 @@ describe("(dashboard) Layout", () => {
     expect(screen.queryByRole("dialog", { name: "Navigation" })).not.toBeInTheDocument();
   });
 
-  it("collapses the sidebar on Logs for a full-screen view and expands it again after leaving", async () => {
+  it("keeps the sidebar expanded when navigating to Logs", async () => {
     const dashboard = () => (
       <AuthProvider>
         <Layout>
@@ -184,7 +184,7 @@ describe("(dashboard) Layout", () => {
 
     vi.mocked(usePathname).mockReturnValue("/ui/logs");
     rerender(dashboard());
-    expect(screen.getByTestId("sidebar")).toHaveAttribute("data-collapsed", "true");
+    expect(screen.getByTestId("sidebar")).toHaveAttribute("data-collapsed", "false");
 
     vi.mocked(usePathname).mockReturnValue("/ui/api-keys");
     rerender(dashboard());

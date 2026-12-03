@@ -68,6 +68,10 @@ while [ "$attempt" -lt "$wait_seconds" ]; do
   container_id=$(docker compose ps -q gateway)
   motor_id=$(docker compose ps -q motor)
   if [ -n "$container_id" ] && [ -n "$motor_id" ] && [ "$(docker inspect --format '{{.State.Health.Status}}' "$container_id" 2>/dev/null || true)" = "healthy" ] && [ "$(docker inspect --format '{{.State.Health.Status}}' "$motor_id" 2>/dev/null || true)" = "healthy" ]; then
+    gateway_expected=$(docker image inspect --format '{{.Id}}' "$(setting GATEWAY_IMAGE)")
+    motor_expected=$(docker image inspect --format '{{.Id}}' "$(setting MOTOR_IMAGE)")
+    [ "$(docker inspect --format '{{.Image}}' "$container_id")" = "$gateway_expected" ] || { echo "网关容器仍使用旧镜像，请重新创建网关容器。"; exit 1; }
+    [ "$(docker inspect --format '{{.Image}}' "$motor_id")" = "$motor_expected" ] || { echo "调度容器与配置镜像不一致，请重新创建调度容器。"; exit 1; }
     bind_address=$(setting BIND_ADDRESS)
     web_port=$(setting WEB_PORT)
     echo "网关已启动，访问地址为 http://${bind_address:-127.0.0.1}:${web_port:-4100}/ui/login/"

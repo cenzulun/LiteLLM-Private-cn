@@ -39,6 +39,16 @@ def deployment_identity(params, model, identifier=None):
     ).hexdigest()[:24]
 
 
+def requested_model_name(active, value):
+    if active is None or not isinstance(value, str):
+        return "未匹配模型"
+    registry = active.registry()
+    names = {row["model_name"] for row in registry.deployments()}
+    if value in names or registry.routing_group(value) is not None or value in registry.aliases():
+        return value
+    return "未匹配模型"
+
+
 def failure_label(error):
     status = getattr(error, "status_code", None)
     if status == 429:
@@ -129,6 +139,27 @@ class EventJournal:
             finally:
                 db.close()
 
+    def line_activity(self, identifiers, minutes, bounds=None):
+        if not identifiers or not self.path.exists():
+            return []
+        end_at = time.time()
+        start_at, end_at = bounds or (end_at - minutes * 60, end_at)
+        placeholders = ",".join("?" for _ in identifiers)
+        with self._lock:
+            db = self._connect()
+            try:
+                rows = db.execute(f"""SELECT requested_model AS line, model, deployment,
+                    COUNT(*) AS attempts, SUM(outcome='success') AS successes,
+                    SUM(outcome='failure') AS failures, SUM(kind='fallback') AS fallbacks,
+                    AVG(duration) AS average_duration
+                    FROM routing_events WHERE created_at BETWEEN ? AND ? AND requested_model IN ({placeholders})
+                    GROUP BY requested_model,model,deployment
+                    ORDER BY requested_model,attempts DESC,model,deployment""",
+                    (start_at, end_at, *identifiers))
+                return [dict(row) for row in rows]
+            finally:
+                db.close()
+
 
 class RoutingTelemetry(CustomLogger):
     def __init__(self, registry=None, journal=None):
@@ -160,18 +191,20 @@ class RoutingTelemetry(CustomLogger):
     async def async_pre_call_deployment_hook(self, kwargs, call_type):
         metadata = kwargs.get("metadata") or {}
         info = metadata.get("model_info") or kwargs.get("model_info") or {}
-        model = str(metadata.get("model_group") or metadata.get("deployment_model_name") or kwargs.get("model") or "未命名")
-        deployment = deployment_identity(kwargs, model, info.get("id"))
+        group = str(metadata.get("model_group") or metadata.get("deployment_model_name") or kwargs.get("model") or "未命名")
+        model = str(info.get("realai_source_model") or group)
+        selected_deployment = deployment_identity(kwargs, group, info.get("id"))
+        deployment = str(info.get("realai_source_deployment") or selected_deployment)
         trace = request_trace.get()
         kind = "fallback" if kwargs.get("fallback_depth", 0) else "initial"
         if trace:
             if trace.attempts:
-                kind = "retry" if trace.last_group == model else "fallback"
+                kind = "retry" if trace.last_group == group else "fallback"
             trace.attempts += 1
-            trace.last_group = model
+            trace.last_group = group
         decision = trace.decision if trace else {}
         reason = decision.get("reason", "configured")
-        if decision.get("deployment") != deployment:
+        if decision.get("deployment") != selected_deployment:
             reason = "configured"
         event = {"model": model, "deployment": deployment,
                  "requested_model": trace.model if trace and trace.model else model,

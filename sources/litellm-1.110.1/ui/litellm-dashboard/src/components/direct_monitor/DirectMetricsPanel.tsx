@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { parseAsStringLiteral, useQueryState } from "nuqs";
 import { Button } from "@/components/ui/button";
 import MonitorConfiguration from "@/components/MonitorConfiguration";
@@ -10,8 +10,15 @@ import { Input } from "@/components/ui/input";
 import { format, type Settings, type Snapshot, statusText, timeText } from "./types";
 import SourceOverview from "./SourceOverview";
 import MetricTrends from "./MetricTrends";
+import { defaultHistoryRange, type HistoryRange } from "./HistoryRangePicker";
 import RawMetrics from "./RawMetrics";
-import { isResourceMetric, metricTone } from "./metricPresentation";
+import CollectionHistory from "./CollectionHistory";
+import NpuDevices from "./NpuDevices";
+import { metricTone } from "./metricPresentation";
+import MonitorScopePicker from "./MonitorScopePicker";
+import { LineActivity, SelectedMetric } from "./MonitorScopeSummary";
+import { instanceLabel, scopeOptions, sourcesForScope, type ScopeSelection } from "./monitorSelection";
+import type { Configuration } from "@/components/routing_canvas/graph";
 const client = createApiClient({ getBaseUrl: () => getProxyBaseUrl() ?? "" });
 const favorites = new Set([
   "engine_running",
@@ -23,6 +30,16 @@ const favorites = new Set([
   "engine_queue_latency",
   "engine_e2e_latency",
 ]);
+const metricCards: Record<string, { label: string; unit: string }> = {
+  engine_running: { label: "运行请求数", unit: "次" },
+  engine_waiting: { label: "排队请求数", unit: "次" },
+  engine_input: { label: "输入Token吞吐", unit: "Token/秒" },
+  engine_output: { label: "输出Token吞吐", unit: "Token/秒" },
+  engine_cache: { label: "键值缓存占用率", unit: "%" },
+  engine_ttft: { label: "首Token时延", unit: "秒" },
+  engine_queue_latency: { label: "排队时延", unit: "秒" },
+  engine_e2e_latency: { label: "端到端时延", unit: "秒" },
+};
 export default function DirectMetricsPanel({
   accessToken,
   mode = "inference",
@@ -30,20 +47,40 @@ export default function DirectMetricsPanel({
   hideTrends = false,
   onRefresh,
   refreshing = false,
+  historyRange,
+  onHistoryRangeChange,
+  showRefresh = false,
+  leading,
 }: {
   accessToken: string | null;
   userRole?: string;
   hideTrends?: boolean;
   onRefresh?: () => void;
   refreshing?: boolean;
+  historyRange?: HistoryRange;
+  onHistoryRangeChange?: (range: HistoryRange) => void;
+  showRefresh?: boolean;
+  leading?: ReactNode;
   mode?: "inference" | "resources" | "overview";
 }) {
   const [selected, setSelected] = useState("");
   const [search, setSearch] = useState("");
-  const [compared, setCompared] = useState<string[]>([]);
+  const [selection, setSelection] = useState<ScopeSelection>({ mode: "models", values: null });
+  const [localRange, setLocalRange] = useState<HistoryRange>(defaultHistoryRange);
+  const range = historyRange ?? localRange;
+  const setRange = onHistoryRangeChange ?? setLocalRange;
+  const resources = mode === "resources";
+  const compactOverview = mode === "overview" && hideTrends;
+  const routing = useQuery({
+    queryKey: ["online-routing-configuration", accessToken],
+    enabled: Boolean(accessToken && !resources && selection.mode === "lines"),
+    queryFn: () => client.get<Configuration>("/private/routing/configuration", { accessToken }),
+    refetchInterval: 30000,
+    retry: 1,
+  });
   const [tab, setTab] = useQueryState(
     "monitor_view",
-    parseAsStringLiteral(["trends", "instances", "metrics", "raw"] as const).withDefault("trends"),
+    parseAsStringLiteral(["trends", "instances", "metrics", "raw"] as const).withDefault(mode === "resources" ? "instances" : "trends"),
   );
   const snapshot = useQuery({
     queryKey: ["direct-monitor-snapshot", accessToken],
@@ -59,37 +96,46 @@ export default function DirectMetricsPanel({
     refetchInterval: 30000,
     retry: 1,
   });
-  const sources =
-    snapshot.data?.sources.filter((source) =>
-      mode === "resources" ? ["engine", "npu"].includes(source.kind) : source.kind !== "npu",
-    ) ?? [];
-  const source = sources.find((item) => item.id === selected) ?? sources[0];
+  const sources = snapshot.data?.sources.filter((source) =>
+    resources === (source.kind === "npu" || source.kind === "gpu")
+  ) ?? [];
+  const published = routing.data;
+  const publishedLines = published?.lines ?? [];
+  const lines = [
+    ...(published?.global_route_id && published.canvas ? [{
+      id: published.global_route_id, name: "全局模型路由", canvas: published.canvas,
+    }] : []),
+    ...publishedLines,
+  ].map((line) => ({
+    id: line.id, name: line.name,
+    models: [...new Set(line.canvas.nodes.filter((node) => node.mode !== "detached").map((node) => node.model))],
+  }));
+  const options = scopeOptions(sources, lines, selection.mode);
+  const chosenLines = selection.mode === "lines" ? lines.filter((line) => selection.values?.includes(line.id) ?? true) : [];
+  const visibleSources = resources ? sources : sourcesForScope(sources, lines, selection);
+  const source = visibleSources.find((item) => item.id === selected) ?? visibleSources[0];
   const settings = configuration.data?.sources.find((item) => item.id === source?.id);
-  const scoped =
-    source?.metrics.filter((metric) =>
-      mode === "resources"
-        ? isResourceMetric(metric.key)
-        : !isResourceMetric(metric.key) || metric.key === "engine_cache",
-    ) ?? [];
+  const comparisonSources = resources ? (source ? [source] : []) : visibleSources;
+  const deviceSources = selected ? comparisonSources : sources;
+  const trendMetrics = [
+    ...new Map(comparisonSources.flatMap((item) => item.metrics)
+      .filter((metric) => resources ? /^(npu_|ascend_)/.test(metric.key) : !metric.key.startsWith("npu_"))
+      .map((metric) => [metric.key, metric])).values(),
+  ];
+  const scoped = trendMetrics;
+  const cards = [...favorites].map((key) => scoped.find((metric) => metric.key === key) ??
+    { key, ...metricCards[key], value: null, scope: "", message: "" });
   const metrics = scoped.filter(
     (metric) => !search || `${metric.label} ${metric.key} ${metric.scope}`.toLowerCase().includes(search.toLowerCase()),
   );
-  const comparisonSources = sources.filter((item) => item.id === source?.id || compared.includes(item.id));
-  const trendMetrics = [
-    ...new Map(
-      comparisonSources
-        .flatMap((item) => item.metrics)
-        .filter((metric) => (mode === "resources" ? isResourceMetric(metric.key) : !isResourceMetric(metric.key)))
-        .map((metric) => [metric.key, metric]),
-    ).values(),
-  ];
-  const tabbed = mode === "inference";
+  const alerts = snapshot.data?.alerts.filter((alert) => visibleSources.some((item) => item.id === alert.source_id)) ?? [];
+  const tabbed = mode !== "overview";
   const navigation = (
-    <div className="flex flex-wrap gap-1" role="tablist" aria-label="推理监控内容">
+    <div className="flex flex-wrap gap-1" role="tablist" aria-label={mode === "resources" ? "设备监控内容" : "推理监控内容"}>
       {(
         [
           ["trends", "趋势指标"],
-          ["instances", "采集实例与模型"],
+          ["instances", mode === "resources" ? "设备明细" : "采集实例与模型"],
           ["metrics", "全部指标明细"],
           ["raw", "原始指标与标签"],
         ] as const
@@ -107,67 +153,35 @@ export default function DirectMetricsPanel({
       ))}
     </div>
   );
-  const alerts = snapshot.data?.alerts.filter((alert) => sources.some((item) => item.id === alert.source_id)) ?? [];
   return (
     <section className="space-y-4" aria-label="源采集监控面板">
       {(() => {
-        const selector = source ? (
-          <div className={userRole ? "ml-auto flex max-w-full flex-wrap items-center justify-end gap-3" : "flex flex-wrap items-center gap-3"}>
-            <label className="flex max-w-full items-center gap-2 text-sm">
-              {mode === "resources" ? "资源实例" : "模型或实例"}
-              <select
-                className="monitor-select max-w-80"
-                value={source.id}
-                onChange={(event) => setSelected(event.target.value)}
-              >
-                {sources.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.name} · {statusText[item.state] ?? "状态未知"}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {mode === "inference" && (
-              <details className="relative">
-                <summary className="cursor-pointer text-sm text-primary">
-                  对比模型（{comparisonSources.length}）
-                </summary>
-                <div className="absolute right-0 top-7 z-floating max-h-72 w-80 space-y-3 overflow-auto rounded-lg border bg-popover p-4 shadow-md">
-                  {sources.map((item) => (
-                    <label key={item.id} className="flex items-center gap-2 text-sm">
-                      <input
-                        type="checkbox"
-                        className="size-4 accent-primary"
-                        checked={comparisonSources.some((row) => row.id === item.id)}
-                        disabled={item.id === source.id}
-                        onChange={(event) =>
-                          setCompared(
-                            event.target.checked ? [...compared, item.id] : compared.filter((id) => id !== item.id),
-                          )
-                        }
-                      />
-                      {item.name}
-                    </label>
-                  ))}
-                  <Button variant="ghost" size="sm" onClick={() => setCompared([])}>
-                    清除对比
-                  </Button>
-                </div>
-              </details>
-            )}
-          </div>
-        ) : null;
+        const selector = resources ? (source && (
+          <label className="ml-auto flex max-w-full items-center gap-2 text-sm">
+            资源实例
+            <select className="monitor-select max-w-80" value={selected} onChange={(event) => setSelected(event.target.value)}>
+              <option value="">全部资源实例</option>
+              {sources.map((item) => <option key={item.id} value={item.id}>{item.name} · {statusText[item.state] ?? "状态未知"}</option>)}
+            </select>
+          </label>
+        )) : <div className="ml-auto flex shrink-0 justify-end">
+          <MonitorScopePicker selection={selection} change={setSelection} options={options} lineError={routing.isError} />
+        </div>;
         return userRole ? (
           <MonitorConfiguration
             accessToken={accessToken}
             userRole={userRole}
             title={mode === "resources" ? "引擎与昇腾资源" : "推理监控"}
             trailing={selector}
-            onRefresh={() => { void snapshot.refetch(); onRefresh?.(); }}
+            sourceKind={mode === "resources" ? "npu" : "engine"}
+            onRefresh={showRefresh ? () => { void snapshot.refetch(); onRefresh?.(); } : undefined}
             refreshing={snapshot.isFetching || refreshing}
           />
         ) : (
-          selector
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            {leading}
+            <div className={compactOverview ? "w-full [&>div]:justify-start" : "ml-auto"}>{selector}</div>
+          </div>
         );
       })()}
       {snapshot.isPending && <p role="status">正在读取采集状态…</p>}
@@ -176,60 +190,49 @@ export default function DirectMetricsPanel({
           采集状态读取失败，请刷新或检查管理员权限。
         </p>
       )}
+      {!resources && chosenLines.length > 0 && <LineActivity accessToken={accessToken} lines={chosenLines} range={range} sources={sources} />}
       {!snapshot.isPending && !snapshot.isError && !source && (
         <div className="monitor-surface p-4 text-sm text-muted-foreground">
-          尚未配置{mode === "resources" ? "引擎或昇腾设备" : "推理引擎"}采集源。
+          {mode === "resources"
+            ? "尚无设备采集源。可在源采集配置中添加昇腾或英伟达 GPU 的 SSH 节点，也可接入昇腾设备导出器。"
+            : selection.mode === "lines" && routing.isPending ? "正在读取已发布线路…"
+            : sources.length ? "当前筛选范围没有已关联的采集实例。" : "尚未配置推理引擎采集源。"}
         </div>
       )}
       {source && (
         <>
+
           {snapshot.data?.collector_error && (
             <p role="alert" className="text-destructive">
               {snapshot.data.collector_error}
             </p>
           )}
-          {!source.fresh && (
-            <p
-              role="alert"
-              className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800 dark:bg-amber-950 dark:text-amber-200"
-            >
+          {resources && !source.fresh && (
+            <p role="alert" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800 dark:bg-amber-950 dark:text-amber-200">
               {source.error ?? "采样尚未就绪或已过期，下列历史数据不代表当前状态。"}
             </p>
           )}
-          {source.reset && <p className="text-sm text-amber-700">引擎计数已重置，正在重新积累窗口样本。</p>}
-          {mode !== "overview" && (
-            <>
-              <div className="monitor-surface flex flex-wrap items-center justify-between gap-4 px-5 py-3 text-sm">
-                <span className={source.fresh ? "text-emerald-700 dark:text-emerald-400" : "text-muted-foreground"}>
-                  {statusText[source.state] ?? "状态未知"}
-                </span>
-                <span>{source.model_names.join(" · ") || "尚无模型标签"}</span>
-                <span className="text-muted-foreground">最近采样：{timeText(source.sampled_at)}</span>
-                <span className="text-muted-foreground">
-                  统计窗口：{source.window_seconds ? `${format(source.window_seconds)} 秒` : "正在积累"}
-                </span>
-              </div>
-              <dl className="monitor-surface grid grid-cols-2 divide-x divide-border/60 gap-y-5 py-5 lg:grid-cols-4">
-                {scoped
-                  .filter((metric) => (mode === "resources" ? metric.value != null : favorites.has(metric.key)))
-                  .slice(0, mode === "resources" ? 12 : 8)
-                  .map((metric) => (
-                    <div className="px-5" key={metric.key}>
-                      <dt className="text-xs text-muted-foreground">{metric.label}</dt>
-                      <dd
-                        className={`mt-2 text-2xl font-semibold tabular-nums ${metricTone(metric, source, settings)}`}
-                      >
-                        {format(metric.value)}{" "}
-                        <span className="text-xs font-normal text-muted-foreground">
-                          {metric.value != null ? metric.unit : ""}
-                        </span>
-                      </dd>
-                      {metric.message && <p className="mt-1 text-xs text-muted-foreground">{metric.message}</p>}
-                    </div>
-                  ))}
-              </dl>
-            </>
-          )}
+          {resources && selected && <div className="monitor-surface flex flex-wrap items-center justify-between gap-4 px-5 py-3 text-sm">
+            <span className={source.fresh ? "text-emerald-700 dark:text-emerald-400" : "text-muted-foreground"}>{statusText[source.state] ?? "状态未知"}</span>
+            <span className="text-muted-foreground">最近采样 {timeText(source.sampled_at)}</span>
+          </div>}
+          {!resources && mode === "inference" && <>
+            <p className="text-xs text-muted-foreground">
+              当前范围 {visibleSources.length} 个实例 · {visibleSources.filter((item) => item.fresh).length} 个实例有新鲜数据。运行、排队和吞吐为合计，缓存占用率及平均时延为实例均值。
+            </p>
+            {!!visibleSources.filter((item) => item.fresh).length || !visibleSources.some((item) => item.error) ? null :
+              <p role="status" className="rounded-md bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+                所选实例暂无新鲜数据，可在“采集实例与模型”查看采集状态。
+              </p>}
+            <dl className="monitor-surface grid grid-cols-2 gap-y-4 px-4 py-4 lg:grid-cols-4">
+              {cards.map((metric) => (
+                <div className="min-w-0 px-2" key={metric.key}>
+                  <dt className="text-xs text-muted-foreground">{metric.label}</dt>
+                  <dd className="mt-2"><SelectedMetric metric={metric} sources={visibleSources} settings={configuration.data} /></dd>
+                </div>
+              ))}
+            </dl>
+          </>}
           {!hideTrends && (!tabbed || tab === "trends") && (
             <MetricTrends
               source={source}
@@ -237,11 +240,20 @@ export default function DirectMetricsPanel({
               sources={comparisonSources}
               navigation={tabbed ? navigation : undefined}
               accessToken={accessToken}
+              historyRange={range}
+              onHistoryRangeChange={setRange}
+              customRange={!resources}
+              colorOrder={sources.map((item) => item.id)}
             />
           )}
           {tabbed && tab !== "trends" && navigation}
+          {resources && tab === "instances" && deviceSources.map((node) => <NpuDevices key={node.id}
+            source={node} settings={configuration.data?.sources.find((item) => item.id === node.id)} accessToken={accessToken} />)}
           {mode !== "resources" && (!tabbed || tab === "instances") && (
-            <SourceOverview sources={sources} select={setSelected} />
+            <SourceOverview sources={visibleSources} select={(id) => {
+              setSelection({ mode: "instances", values: [id] });
+              if (tabbed) void setTab("trends");
+            }} />
           )}
           {mode !== "overview" && (
             <>
@@ -272,8 +284,9 @@ export default function DirectMetricsPanel({
                           {metrics.map((metric) => (
                             <tr className="border-t" key={metric.key}>
                               <td className="p-3">{metric.label}</td>
-                              <td className={`p-3 tabular-nums ${metricTone(metric, source, settings)}`}>
-                                {format(metric.value)}
+                              <td className="p-3 tabular-nums">
+                                {resources ? <span className={metricTone(metric, source, settings)}>{format(metric.value)}</span> :
+                                  <SelectedMetric metric={metric} sources={visibleSources} settings={configuration.data} compact />}
                               </td>
                               <td className="p-3">{metric.unit}</td>
                               <td className="p-3 text-muted-foreground">
@@ -290,10 +303,19 @@ export default function DirectMetricsPanel({
               )}
               {(!tabbed || tab === "raw") && (
                 <div className="monitor-surface p-5">
+                  {!resources && visibleSources.length > 1 && <label className="mb-4 flex items-center gap-2 text-sm">查看实例
+                    <select className="monitor-select" value={source.id} onChange={(event) => setSelected(event.target.value)}>
+                      {visibleSources.map((item) => <option value={item.id} key={item.id}>{instanceLabel(item, visibleSources)}</option>)}
+                    </select>
+                  </label>}
                   <RawMetrics key={source.id} source={source} accessToken={accessToken} expanded={tabbed} />
                 </div>
               )}
             </>
+          )}
+          {!resources && !compactOverview && (
+            <CollectionHistory accessToken={accessToken} range={range} onRangeChange={setRange}
+              sources={visibleSources.map((item) => item.id)} />
           )}
           {alerts.length > 0 && (
             <section
@@ -303,7 +325,7 @@ export default function DirectMetricsPanel({
               <h3 className="font-medium">源采集活动告警</h3>
               {alerts.map((alert, index) => (
                 <p className="mt-2 text-sm" key={index}>
-                  {alert.name} · {alert.summary}：{alert.description}
+                  {alert.name} · {alert.summary.replaceAll("令牌", "Token")}：{alert.description.replaceAll("令牌", "Token")}
                 </p>
               ))}
             </section>

@@ -19,6 +19,7 @@ from fastapi.routing import APIRoute
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
+from realai_private.history_range import history_bounds
 from realai_private.direct_metrics import derive_metrics, parse_metrics
 from realai_private.direct_store import DirectStore
 from realai_private.monitor_config import Actor, Repository, require_admin
@@ -32,7 +33,10 @@ class DirectSource(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid.uuid4()), pattern=r"^[A-Za-z0-9_-]{1,80}$")
     name: str = Field(min_length=1, max_length=80)
     url: str = Field(max_length=2048)
-    kind: Literal["engine", "npu", "gateway"] = "engine"
+    kind: Literal["engine", "npu", "gpu", "gateway"] = "engine"
+    ssh_host_key: str = Field(default="", max_length=8192)
+    ssh_auth: Literal["password", "key"] = "password"
+    ssh_credential: SecretStr | None = Field(default=None, max_length=16384)
     deployment_id: str = Field(default="", max_length=256)
     model_name: str = Field(default="", max_length=256)
     enabled: bool = True
@@ -44,6 +48,10 @@ class DirectSource(BaseModel):
     queue_threshold: int = Field(default=20, ge=1, le=100000)
     cache_threshold: float = Field(default=90, ge=1, le=100)
     latency_threshold: float = Field(default=30, ge=0.01, le=3600)
+    npu_utilization_threshold: float = Field(default=95, ge=1, le=100)
+    npu_memory_threshold: float = Field(default=90, ge=1, le=100)
+    npu_temperature_threshold: float = Field(default=85, ge=1, le=150)
+    npu_power_threshold: float = Field(default=400, ge=1, le=2000)
     automatic: bool = False
     inherit_api_key: bool = False
 
@@ -55,9 +63,26 @@ class DirectSource(BaseModel):
             port = parsed.port
         except ValueError:
             raise ValueError("指标地址端口无效") from None
+        if parsed.scheme == "ssh":
+            if (not parsed.hostname or not parsed.username or parsed.password is not None or port == 0 or
+                    parsed.path not in ("", "/") or parsed.fragment or parsed.query or
+                    not all(char.isalnum() or char in "_-." for char in parsed.username)):
+                raise ValueError("SSH 地址格式为 ssh://账号@主机:端口")
+            return value
         if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment or port == 0:
             raise ValueError("请填写完整的 HTTP 或 HTTPS 指标地址，不含账号密码、查询参数或片段")
         return value
+
+    @model_validator(mode="after")
+    def ssh_details(self):
+        if urlsplit(self.url).scheme == 'ssh':
+            if self.kind not in ('npu', 'gpu') or not self.ssh_host_key or self.inherit_api_key:
+                raise ValueError('SSH 采集需选择设备类型并填写服务器主机公钥')
+            from realai_private.device_ssh import host_key
+            host_key(self.ssh_host_key)
+        elif self.kind == 'gpu':
+            raise ValueError('GPU 设备使用 SSH 采集')
+        return self
 
     @field_validator("api_key")
     @classmethod
@@ -98,7 +123,10 @@ def cipher():
 
 def fingerprint(source):
     from realai_private.model_monitor_sources import credential_stamp
-    identity = {key: source.get(key) for key in ("url", "kind", "deployment_id", "model_name", "key_ciphertext")}
+    keys = ("url", "kind", "deployment_id", "model_name", "key_ciphertext")
+    if source["url"].startswith("ssh://"):
+        keys += ("ssh_host_key", "ssh_auth")
+    identity = {key: source.get(key) for key in keys}
     if source.get("inherit_api_key"):
         identity["inherited_credential"] = credential_stamp(source)
     return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
@@ -119,7 +147,7 @@ async def read_settings(repository):
     try:
         checked = DirectSettings.model_validate({**document, "sources": [{key: value for key, value in source.items() if key != "key_ciphertext"} for source in document["sources"]]})
         sources = [
-            {**source.model_dump(exclude={"api_key", "clear_api_key"}), "key_ciphertext": original.get("key_ciphertext", "")}
+            {**source.model_dump(exclude={"api_key", "ssh_credential", "clear_api_key"}), "key_ciphertext": original.get("key_ciphertext", "")}
             for source, original in zip(checked.sources, document["sources"])]
         return {**checked.model_dump(exclude={"sources"}), "sources": automatic_sources(sources, checked.automatic_discovery)}
     except (ValueError, TypeError, KeyError):
@@ -138,13 +166,23 @@ def prepare_settings(value, previous):
     old = {row["id"]: row for row in previous.get("sources", [])}
     sources = []
     for source in value.sources:
-        data = source.model_dump(exclude={"api_key", "clear_api_key"})
-        key = source.api_key.get_secret_value() if source.api_key else ""
+        data = source.model_dump(exclude={"api_key", "ssh_credential", "clear_api_key"})
+        ssh = source.url.startswith('ssh://')
+        credential = source.ssh_credential if ssh else source.api_key
+        key = credential.get_secret_value() if credential else ""
+        prior = old.get(source.id, {})
+        same_credential = ssh == str(prior.get('url', '')).startswith('ssh://')
+        if ssh:
+            same_credential = same_credential and all(
+                data.get(field) == prior.get(field) for field in ('url', 'ssh_host_key', 'ssh_auth')
+            )
+            if not key and (not same_credential or not prior.get('key_ciphertext') or source.clear_api_key):
+                raise HTTPException(422, '请为 SSH 采集源填写密码或私钥')
         if source.inherit_api_key and not source.deployment_id:
             raise HTTPException(422, "复用模型密钥需要绑定已登记的部署副本")
         if key or source.clear_api_key:
             data["inherit_api_key"] = False
-        encrypted = "" if source.clear_api_key else cipher().encrypt(key.encode()).decode() if key else old.get(source.id, {}).get("key_ciphertext", "")
+        encrypted = "" if source.clear_api_key else cipher().encrypt(key.encode()).decode() if key else prior.get("key_ciphertext", "") if same_credential else ""
         sources.append({**data, "key_ciphertext": encrypted})
     return {"sources": sources, "retention_days": value.retention_days, "routing_enabled": value.routing_enabled, "automatic_discovery": value.automatic_discovery}
 
@@ -152,6 +190,10 @@ def prepare_settings(value, previous):
 async def fetch_source(source, transport=None):
     headers = {"Accept": "text/plain, application/openmetrics-text"}
     try:
+        if source["url"].startswith("ssh://"):
+            from realai_private.device_ssh import collect_ssh
+            credential = cipher().decrypt(source["key_ciphertext"].encode()).decode()
+            return await collect_ssh(source, credential)
         if source.get("inherit_api_key"):
             from realai_private.model_monitor_sources import deployment_key, registered_deployment
             row = registered_deployment(source.get("deployment_id"))
@@ -200,11 +242,16 @@ def source_status(source, store=None):
     age = time.time() - state["success_at"] if state.get("success_at") else None
     fresh = age is not None and 0 <= age <= max(30, source["interval_seconds"] * 3)
     status = "disabled" if not source["enabled"] else "error" if state.get("error") else "stale" if age is not None and not fresh else "connected" if fresh else "pending"
+    current = state.get("current") or {"metrics": [], "model_names": [], "window_seconds": 0, "metric_count": 0}
+    metrics = [
+        {**row, **{key: row[key].replace("令牌", "Token") for key in ("label", "unit")}}
+        for row in current["metrics"]
+    ]
     return {"id": source["id"], "name": source["name"], "kind": source["kind"], "deployment_id": source["deployment_id"],
             "state": status, "sampled_at": state.get("success_at"), "attempted_at": state.get("attempted_at"),
             "age_seconds": age, "fresh": fresh and source["enabled"] and not state.get("error"),
             "error": state.get("error"), "failures": state.get("failures", 0),
-            **(state.get("current") or {"metrics": [], "model_names": [], "window_seconds": 0, "metric_count": 0})}
+            **current, "metrics": metrics}
 
 
 def source_alerts(source, status):
@@ -214,14 +261,20 @@ def source_alerts(source, status):
     if not status["fresh"]:
         return alerts
     metrics = {row["key"]: row["value"] for row in status["metrics"]}
-    for key, threshold, label in [("engine_waiting", source["queue_threshold"], "模型排队数"), ("engine_cache", source["cache_threshold"], "缓存占用率"), ("engine_ttft", source["latency_threshold"], "首令牌时延九十五分位")]:
+    thresholds = [("engine_waiting", source["queue_threshold"], "模型排队数"), ("engine_cache", source["cache_threshold"], "缓存占用率"), ("engine_ttft", source["latency_threshold"], "首令牌时延九十五分位")]
+    if source.get('kind') in ('npu', 'gpu'):
+        thresholds = [("npu_utilization_max", source.get('npu_utilization_threshold', 95), "设备核心利用率"),
+                      ("npu_memory_usage_max", source.get('npu_memory_threshold', 90), "设备显存占用率"),
+                      ("npu_temperature", source.get('npu_temperature_threshold', 85), "设备芯片温度"),
+                      ("npu_power_max", source.get('npu_power_threshold', 400), "设备芯片功耗")]
+    for key, threshold, label in thresholds:
         if metrics.get(key) is not None and metrics[key] >= threshold:
             alerts.append({"source_id": source["id"], "name": source["name"], "summary": label + "超过阈值", "description": f"当前值 {metrics[key]:.3f}，阈值 {threshold}", "severity": "警告"})
     return alerts
 
 
-def pressure_scores(document, store=None):
-    if not document or not document.get("routing_enabled"):
+def pressure_scores(document, store=None, *, require_enabled=True):
+    if not document or (require_enabled and not document.get("routing_enabled")):
         return {}
     scores = {}
     for source in document.get("sources", []):
@@ -342,7 +395,9 @@ def direct_monitor_router():
             rows = await asyncio.wait_for(fetch_source(document["sources"][0]), timeout=value.source.timeout_seconds + 3)
             derived = derive_metrics(rows)
             return {"connected": True, "message": "连接成功，已解析真实指标；测试不会保存配置或历史数据", "metric_count": len(rows), "model_names": derived["model_names"]}
-        except (ValueError, asyncio.TimeoutError):
+        except ValueError as error:
+            raise HTTPException(502, str(error)) from None
+        except asyncio.TimeoutError:
             raise HTTPException(502, "连接测试失败，请检查完整指标地址、API Key、证书和模型标签") from None
 
     @router.get("/snapshot")
@@ -350,6 +405,24 @@ def direct_monitor_router():
         require_admin(actor)
         document = await read_settings(repository)
         states = await asyncio.to_thread(lambda: [source_status(source) for source in document["sources"]])
+        from realai_private.model_monitor_sources import deployments
+        from realai_private.routing_telemetry import deployment_identity
+        registered = {}
+        for row in deployments():
+            model = row.get("model_name", "")
+            params = row.get("litellm_params") or {}
+            identifier = deployment_identity(params, model, (row.get("model_info") or {}).get("id"))
+            registered[identifier] = model
+        for source, state in zip(document["sources"], states):
+            model = registered.get(source["deployment_id"])
+            state["registered_model"] = model
+            state["sample_identity"] = hashlib.sha256(
+                json.dumps([source["url"].rstrip("/"), source.get("model_name", "")]).encode()
+            ).hexdigest()[:24]
+            state["selection_models"] = list(dict.fromkeys([
+                *([model] if model else []), *state["model_names"],
+                *([source["model_name"]] if source["model_name"] else []),
+            ]))
         alerts = [alert for source, status in zip(document["sources"], states) for alert in source_alerts(source, status)]
         return {"sources": states, "alerts": alerts, "retention_days": document["retention_days"],
                 "routing_enabled": document["routing_enabled"], "collector_error": collector.error,
@@ -378,8 +451,10 @@ def direct_monitor_router():
 
     @router.get("/histories")
     async def histories(actor: Actor, repository: Repository, source_id: str,
-                        keys: str = Query(..., max_length=12000), minutes: int = Query(60, ge=1, le=43200)):
+                        keys: str = Query(..., max_length=12000), minutes: int = Query(60, ge=1, le=43200),
+                        start_at: int | None = None, end_at: int | None = None):
         require_admin(actor)
+        bounds = history_bounds(start_at, end_at)
         selected = tuple(dict.fromkeys(keys.split(",")))
         if not selected or len(selected) > 150 or any(not key or len(key) > 80 for key in selected):
             raise HTTPException(422, "请选择一至一百五十个有效指标")
@@ -387,7 +462,7 @@ def direct_monitor_router():
         source = next((row for row in document["sources"] if row["id"] == source_id), None)
         if source is None:
             raise HTTPException(404, "采集源不存在")
-        series = await asyncio.to_thread(DirectStore().histories, source_id, fingerprint(source), selected, minutes, source["interval_seconds"])
+        series = await asyncio.to_thread(DirectStore().histories, source_id, fingerprint(source), selected, minutes, source["interval_seconds"], bounds)
         return {"series": series, "message": "历史从启用采集后积累，空值表示未采到有效样本"}
 
     return router

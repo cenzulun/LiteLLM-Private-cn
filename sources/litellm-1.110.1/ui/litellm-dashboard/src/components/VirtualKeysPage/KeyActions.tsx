@@ -1,14 +1,16 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import useAuthorized from "@/app/(dashboard)/hooks/useAuthorized";
-import { getProxyBaseUrl } from "@/components/networking";
+import { getProxyBaseUrl, getPrivateRoutingLinesCall } from "@/components/networking";
 import { createApiClient, extractProxyErrorMessage } from "@/lib/http/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import type { KeyResponse } from "@/components/key_team_helpers/key_list";
+
+import RoutingLineSelect from "./RoutingLineSelect";
 
 const client = createApiClient({ getBaseUrl: () => getProxyBaseUrl() ?? "" });
 export default function KeyActions({ item, changed }: { item: KeyResponse; changed: () => void }) {
@@ -18,6 +20,8 @@ export default function KeyActions({ item, changed }: { item: KeyResponse; chang
   const [models, setModels] = useState<string[]>([]);
   const [unrestricted, setUnrestricted] = useState(false);
   const [secret, setSecret] = useState("");
+  const [copied, setCopied] = useState(false);
+  const secretField = useRef<HTMLInputElement>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const cache = useQueryClient();
@@ -27,13 +31,15 @@ export default function KeyActions({ item, changed }: { item: KeyResponse; chang
     enabled: action === "edit",
     queryFn: () => client.get<{ models: { model: string }[] }>("/private/fleet/inventory", { accessToken }),
   });
-  const names = [...new Set([...(catalog.data?.models.map((row) => row.model) ?? []), ...models])];
+  const routing = useQuery({ queryKey: ["private-routing-lines", accessToken], enabled: action === "edit", queryFn: () => getPrivateRoutingLinesCall(accessToken!), staleTime: 0 });
+  const names = [...new Set([...(catalog.data?.models.map((row) => row.model) ?? []), ...models])].filter((name) => !(routing.data?.lines ?? []).some((line) => line.id === name));
   const open = async (value: "view" | "edit" | "delete") => {
     setAction(value);
     setName(item.key_alias ?? "");
     setModels(item.models ?? []);
     setUnrestricted(!item.models?.length || item.models.includes("all-proxy-models"));
     setSecret("");
+    setCopied(false);
     setError("");
     if (value === "view") {
       setBusy(true);
@@ -70,6 +76,28 @@ export default function KeyActions({ item, changed }: { item: KeyResponse; chang
     }
   };
   const titles = { view: "查看调用密钥", edit: "编辑调用密钥", delete: "删除调用密钥" };
+  const copySecret = async () => {
+    setError("");
+    setCopied(false);
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(secret);
+        setCopied(true);
+        return;
+      }
+    } catch {
+      // The selected input also works in HTTP dialogs and provides a manual fallback.
+    }
+    secretField.current?.focus();
+    secretField.current?.select();
+    try {
+      if (document.execCommand("copy")) {
+        setCopied(true);
+        return;
+      }
+    } catch {}
+    setError("浏览器未允许自动复制。密钥已选中，请按 Ctrl+C 或使用系统复制菜单。");
+  };
   const submitLabel = busy ? "正在处理…" : { delete: "确认删除", edit: "保存", view: "关闭" }[action ?? "view"];
   return (
     <>
@@ -113,17 +141,14 @@ export default function KeyActions({ item, changed }: { item: KeyResponse; chang
                 secret && (
                   <label className="grid gap-2 text-sm">
                     完整调用密钥
-                    <Input value={secret} readOnly className="font-mono" />
+                    <Input ref={secretField} value={secret} readOnly className="font-mono" />
                     <Button
                       variant="outline"
-                      onClick={() =>
-                        void navigator.clipboard
-                          .writeText(secret)
-                          .catch(() => setError("复制不可用，请选中上方密钥手动复制。"))
-                      }
+                      onClick={() => void copySecret()}
                     >
                       复制密钥
                     </Button>
+                    {copied && <span role="status" className="text-emerald-700">密钥已复制</span>}
                   </label>
                 )
               )}
@@ -139,6 +164,7 @@ export default function KeyActions({ item, changed }: { item: KeyResponse; chang
                 <input type="checkbox" checked={unrestricted} onChange={(e) => setUnrestricted(e.target.checked)} />
                 允许全部模型
               </label>
+              <RoutingLineSelect accessToken={accessToken} value={models} onChange={(values) => { setModels(values); setUnrestricted(false); }} disabled={busy} />
               {!unrestricted && (
                 <fieldset className="max-h-80 space-y-3 overflow-auto rounded-md border p-3">
                   <legend className="px-1 text-sm">允许访问的模型</legend>

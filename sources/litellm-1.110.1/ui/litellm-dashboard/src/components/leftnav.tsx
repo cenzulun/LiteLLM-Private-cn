@@ -31,12 +31,10 @@ import {
   Database,
   ExternalLink,
   FileText,
-  FlaskConical,
   Folder,
   HeartPulse,
   House,
   KeyRound,
-  LayoutGrid,
   Network,
   Palette,
   PiggyBank,
@@ -380,6 +378,13 @@ const menuGroups: MenuGroup[] = [
         icon: <HeartPulse {...ICON} />,
         roles: rolesWithCapability("viewGuardrailUsage"),
       },
+      {
+        key: "caching",
+        page: "caching",
+        label: "shell.nav.items.responseCache",
+        icon: <Database {...ICON} />,
+        roles: all_admin_roles,
+      },
     ],
   },
   {
@@ -424,53 +429,6 @@ const menuGroups: MenuGroup[] = [
         label: "shell.nav.items.budgets",
         icon: <Wallet {...ICON} />,
         roles: all_admin_roles,
-      },
-    ],
-  },
-  {
-    groupLabel: "开发工具",
-    items: [
-      {
-        key: "model-hub-table",
-        page: "model-hub-table",
-        label: "shell.nav.items.aiHub",
-        icon: <LayoutGrid {...ICON} />,
-      },
-      {
-        key: "caching",
-        page: "caching",
-        label: "shell.nav.items.responseCache",
-        icon: <Database {...ICON} />,
-        roles: all_admin_roles,
-      },
-      {
-        key: "experimental",
-        page: "experimental",
-        label: "shell.nav.items.experimental",
-        icon: <FlaskConical {...ICON} />,
-        children: [
-          {
-            key: "prompts",
-            page: "prompts",
-            label: "shell.nav.items.prompts",
-            icon: <FileText {...ICON} />,
-            roles: rolesWithCapability("viewPrompts"),
-          },
-          {
-            key: "transform-request",
-            page: "transform-request",
-            label: "shell.nav.items.apiPlayground",
-            icon: <Terminal {...ICON} />,
-            roles: [...all_admin_roles, ...internalUserRoles],
-          },
-          {
-            key: "tag-management",
-            page: "tag-management",
-            label: "shell.nav.items.tagManagement",
-            icon: <Tags {...ICON} />,
-            roles: all_admin_roles,
-          },
-        ],
       },
     ],
   },
@@ -563,7 +521,6 @@ const GROUP_LABELS: Record<string, ParseKeys> = {
   "模型网关": "shell.nav.groups.aiGateway",
   "运行观测": "shell.nav.groups.observability",
   "访问控制": "shell.nav.groups.accessControl",
-  "开发工具": "shell.nav.groups.developerTools",
   "系统设置": "shell.nav.groups.settings",
 };
 
@@ -574,7 +531,6 @@ const SECTION_DISPLAY: Record<string, ParseKeys> = {
   "模型网关": "shell.nav.sections.aiGateway",
   "运行观测": "shell.nav.sections.observability",
   "访问控制": "shell.nav.sections.accessControl",
-  "开发工具": "shell.nav.sections.developerTools",
   "系统设置": "shell.nav.sections.settings",
 };
 

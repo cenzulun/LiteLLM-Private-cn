@@ -5,8 +5,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 
 const STRATEGY_LABELS: Record<string, string> = {
   "simple-shuffle": "随机均衡", "least-busy": "最少在途请求", "latency-based-routing": "历史时延优先",
-  "cost-based-routing": "费用优先", "usage-based-routing": "令牌用量均衡（旧版）",
-  "usage-based-routing-v2": "令牌额度均衡", priority: "优先级路由", lar1: "负载感知路由",
+  "cost-based-routing": "费用优先", "usage-based-routing": "Token用量均衡（旧版）",
+  "usage-based-routing-v2": "Token额度均衡", priority: "优先级路由", lar1: "负载感知路由",
 };
 
 interface RoutingStrategySelectorProps {

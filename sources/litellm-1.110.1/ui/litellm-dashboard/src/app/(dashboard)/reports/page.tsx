@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { parseAsString, useQueryState } from "nuqs";
 import useAuthorized from "@/app/(dashboard)/hooks/useAuthorized";
@@ -13,6 +13,7 @@ import ReportConversation from "@/components/reports/ReportConversation";
 import ReportSchedules from "@/components/reports/ReportSchedules";
 import ResizableReport from "@/components/reports/ResizableReport";
 import ReportActions from "@/components/reports/ReportActions";
+import ReportProgress from "@/components/reports/ReportProgress";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet";
 import { createApiClient } from "@/lib/http/client";
 import { getProxyBaseUrl } from "@/components/networking";
@@ -62,6 +63,10 @@ export default function ReportsPage() {
   const [schedulesOpen, setSchedulesOpen] = useState(false);
   const [selected, setSelected] = useQueryState("report", parseAsString);
   const cache = useQueryClient();
+  const refreshReport = useCallback(() => {
+    void cache.invalidateQueries({ queryKey: ["report-detail", accessToken, selected] });
+    void cache.invalidateQueries({ queryKey: ["reports", accessToken] });
+  }, [cache, accessToken, selected]);
   const models = useQuery({
     queryKey: ["report-models", accessToken],
     enabled: Boolean(accessToken && isAuthorized),
@@ -104,7 +109,7 @@ export default function ReportsPage() {
     }
     setBusy(true);
     try {
-      await client.post<Report>("/private/reports", {
+      const submitted = await client.post<Report>("/private/reports", {
         accessToken,
         body: {
           name: name.trim() || `运行监控报告 ${range.start.replace("T", " ")}`,
@@ -115,6 +120,8 @@ export default function ReportsPage() {
         },
       });
       setPage(1);
+      setChatOpen(false);
+      void setSelected(submitted.id);
       await cache.invalidateQueries({ queryKey: ["reports", accessToken] });
       setMessage("报告已进入后台生成队列，可以离开页面，完成后在下方查看。");
     } catch (error) {
@@ -178,9 +185,8 @@ export default function ReportsPage() {
             </select>
           </label>
         </div>
-        <details open>
-          <summary className="cursor-pointer text-sm text-muted-foreground">自定义要求（选填）</summary>
-          <label className="mt-3 grid gap-2 text-sm">
+        <div>
+          <label className="grid gap-2 text-sm">
             报告生成要求
             <Textarea
               value={instructions}
@@ -189,7 +195,7 @@ export default function ReportsPage() {
               placeholder="留空生成标准版。可填写重点模型、排队或延迟分析、图表与篇幅要求。"
             />
           </label>
-        </details>
+        </div>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap gap-2">
             {[
@@ -282,6 +288,7 @@ export default function ReportsPage() {
                     <td className="max-w-48 break-words p-3">{row.created_by}</td>
                     <td className={`whitespace-nowrap p-3 ${statusTone(row.status)}`}>
                       {states[row.status] ?? "状态未知"}
+                      {row.status === "failed" && row.error && <p className="mt-1 max-w-64 text-xs leading-relaxed">{row.error}</p>}
                     </td>
                     <td className="min-w-64 p-3">
                       <Button variant="ghost" size="sm" onClick={() => void setSelected(row.id)}>
@@ -388,6 +395,8 @@ export default function ReportsPage() {
                         srcDoc={detail.data.html}
                       />
                     );
+                  if (selected && (detail.data?.status === "queued" || detail.data?.status === "running"))
+                    return <ReportProgress key={selected} id={selected} accessToken={accessToken} onFinish={refreshReport} />;
                   return (
                     <p className="p-4 text-sm text-muted-foreground">
                       {detail.data?.error ||

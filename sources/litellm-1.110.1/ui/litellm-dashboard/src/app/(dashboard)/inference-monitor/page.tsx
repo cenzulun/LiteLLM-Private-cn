@@ -58,6 +58,9 @@ export default function InferenceMonitor() {
   return (
     <Page>
       <DirectMetricsPanel accessToken={accessToken} userRole={isViewOnly ? "Admin Viewer" : userRole} />
+      {snapshot.data?.state !== "unconfigured" && visibleMetrics.length > 0 && <details className="monitor-surface p-4">
+        <summary className="cursor-pointer text-sm font-medium">Prometheus 历史与汇总指标</summary>
+        <div className="mt-4 space-y-4">
       {(() => {
         if (snapshot.isPending) {
           return <p role="status">正在加载监控状态…</p>;
@@ -68,9 +71,6 @@ export default function InferenceMonitor() {
               监控状态获取失败。请检查当前账号权限和网关服务后重试。
             </div>
           );
-        }
-        if (snapshot.data?.state === "unconfigured") {
-          return null;
         }
         return (
           <>
@@ -84,11 +84,11 @@ export default function InferenceMonitor() {
               options={[
                 {
                   key: "output_tokens",
-                  label: "输出令牌吞吐",
+                  label: "输出Token吞吐",
                 },
                 {
                   key: "input_tokens",
-                  label: "输入令牌吞吐",
+                  label: "输入Token吞吐",
                 },
                 {
                   key: "requests",
@@ -100,7 +100,7 @@ export default function InferenceMonitor() {
                 },
                 {
                   key: "ttft",
-                  label: "首令牌时延",
+                  label: "首Token时延",
                 },
                 {
                   key: "engine_waiting",
@@ -181,6 +181,8 @@ export default function InferenceMonitor() {
           </>
         );
       })()}
+        </div>
+      </details>}
     </Page>
   );
 }

@@ -16,8 +16,8 @@ export default function SourceOverview({ sources, select }: { sources: Status[];
               <th className="p-3">实例 / 模型</th>
               <th className="p-3">状态</th>
               <th className="p-3">运行 / 排队</th>
-              <th className="p-3">输出令牌/秒</th>
-              <th className="p-3">输入 / 输出累计令牌</th>
+              <th className="p-3">输出Token/秒</th>
+              <th className="p-3">输入 / 输出累计Token</th>
               <th className="p-3">最近采样</th>
               <th className="p-3">操作</th>
             </tr>

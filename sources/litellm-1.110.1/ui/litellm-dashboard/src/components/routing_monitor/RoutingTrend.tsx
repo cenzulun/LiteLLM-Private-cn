@@ -26,11 +26,11 @@ export const trendOptions = [
   },
   {
     key: "route_output",
-    label: "输出令牌吞吐",
+    label: "输出Token吞吐",
   },
   {
     key: "route_ttft95",
-    label: "首令牌时延",
+    label: "首Token时延",
   },
   {
     key: "route_latency95",

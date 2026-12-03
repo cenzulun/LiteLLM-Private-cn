@@ -10,6 +10,8 @@ export default function ConnectionForm({
   busy,
   onSave,
   onTest,
+  onCancel,
+  onCreate,
   readOnly,
 }: {
   connection?: Connection;
@@ -17,6 +19,8 @@ export default function ConnectionForm({
   readOnly: boolean;
   onSave: (draft: ConnectionDraft) => void;
   onTest: (draft: ConnectionDraft) => void;
+  onCancel?: () => void;
+  onCreate?: () => void;
 }) {
   const [draft, setDraft] = useState<ConnectionDraft>(() => (connection ? toDraft(connection) : emptyDraft));
   function field(
@@ -62,12 +66,16 @@ export default function ConnectionForm({
         onSave(draft);
       }}
     >
-      <div>
+      <div className="flex items-center justify-between gap-3">
         <h2 className="text-base font-semibold">{connection ? "连接配置" : "新增调度连接"}</h2>
-        <p className="mt-2 text-sm text-muted-foreground">
-          配套部署的调度服务地址已预填，地址由网关容器访问。填写实际引擎模型名称和调度密钥后保存连接，再登记引擎实例；未登记实例时显示未就绪。
-        </p>
+        <div className="flex items-center gap-2">
+          {connection && onCreate && <Button type="button" size="sm" variant="outline" onClick={onCreate} disabled={busy}>新增连接</Button>}
+          {onCancel && <Button type="button" size="sm" variant="ghost" onClick={onCancel} disabled={busy}>取消新增</Button>}
+        </div>
       </div>
+      <p className="text-sm text-muted-foreground">
+        调度连接用于登记 vLLM-Ascend 推理池；保存连接并检查状态后，再登记引擎副本。本页概览和实例页展示采集到的吞吐、排队与实例状态。
+      </p>
       <div className="grid gap-5 md:grid-cols-2">
         {field("name", "连接名称", "例如：推理池 A", { required: true, hint: "自定义名称，用于区分调度连接。" })}
         {field("model_name", "引擎模型名称", "与引擎 /v1/models 返回值一致", {
