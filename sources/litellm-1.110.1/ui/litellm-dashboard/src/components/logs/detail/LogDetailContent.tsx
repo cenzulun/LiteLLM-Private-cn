@@ -51,7 +51,6 @@ import {
   SPACING_XLARGE,
 } from "./constants";
 import { ToolsSection } from "./sections/ToolsSection";
-import { PrettyMessagesView } from "./PrettyMessagesView";
 import { ClassifierAuditView } from "./ClassifierAuditView";
 import { AUTOROUTER_CLASSIFIER_ORIGIN } from "./ClassifyTag";
 
@@ -237,7 +236,6 @@ export function LogDetailContent({
           hasError={hasError}
           getRawRequest={() => rawRequest}
           getFormattedResponse={getFormattedResponse}
-          logEntry={logEntry}
         />
       )}
 
@@ -519,7 +517,6 @@ interface RequestResponseSectionProps {
   hasError: boolean;
   getRawRequest: () => any;
   getFormattedResponse: () => any;
-  logEntry: LogEntry;
 }
 
 function RequestResponseSection({
@@ -527,107 +524,73 @@ function RequestResponseSection({
   hasError,
   getRawRequest,
   getFormattedResponse,
-  logEntry,
 }: RequestResponseSectionProps) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(true);
   const [activeTab, setActiveTab] = useState<typeof TAB_REQUEST | typeof TAB_RESPONSE>(TAB_REQUEST);
-  const [viewMode, setViewMode] = useState<"pretty" | "json">("pretty");
 
   const getCopyText = () => {
     const data = activeTab === TAB_REQUEST ? getRawRequest() : getFormattedResponse();
     return JSON.stringify(data, null, 2);
   };
 
-  const totalSpend = logEntry.spend ?? 0;
-  const promptTokens = logEntry.prompt_tokens || 0;
-  const completionTokens = logEntry.completion_tokens || 0;
-  const totalTokens = promptTokens + completionTokens;
-  const costBreakdown = logEntry.metadata?.cost_breakdown;
-  const useCostBreakdown = costBreakdown?.input_cost !== undefined && costBreakdown?.output_cost !== undefined;
-  const estimatedInputCost = totalTokens > 0 ? (totalSpend * promptTokens) / totalTokens : 0;
-  const estimatedOutputCost = totalTokens > 0 ? (totalSpend * completionTokens) / totalTokens : 0;
-  const inputCost = useCostBreakdown ? costBreakdown!.input_cost ?? 0 : estimatedInputCost;
-  const outputCost = useCostBreakdown ? costBreakdown!.output_cost ?? 0 : estimatedOutputCost;
-
   return (
     <div className="bg-card rounded-lg shadow-sm w-full max-w-full overflow-hidden mb-6">
       <Collapsible open={open} onOpenChange={setOpen}>
-        <Tabs value={viewMode} onValueChange={(value) => setViewMode(value as "pretty" | "json")}>
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%" }}>
-            <CollapsibleTrigger className="flex flex-1 items-center gap-3 px-4 py-3 text-left">
-              {open ? (
-                <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
-              ) : (
-                <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
-              )}
-              <h3 className="text-lg font-medium text-foreground" style={{ margin: 0 }}>
-                {t("logs.detail.requestResponse.title")}
-              </h3>
-            </CollapsibleTrigger>
-            <TabsList className="mr-4">
-              <TabsTrigger value="pretty">{t("logs.detail.requestResponse.pretty")}</TabsTrigger>
-              <TabsTrigger value="json">{t("logs.detail.requestResponse.json")}</TabsTrigger>
-            </TabsList>
-          </div>
-          <CollapsibleContent>
-            <div>
-              <TabsContent value="pretty">
-                <PrettyMessagesView
-                  request={getRawRequest()}
-                  response={getFormattedResponse()}
-                  metrics={{
-                    prompt_tokens: promptTokens,
-                    completion_tokens: completionTokens,
-                    input_cost: inputCost,
-                    output_cost: outputCost,
-                  }}
-                />
-              </TabsContent>
-              <TabsContent value="json">
-                <Tabs
-                  value={activeTab}
-                  onValueChange={(key) => setActiveTab(key as typeof TAB_REQUEST | typeof TAB_RESPONSE)}
-                >
-                  <div className="flex items-center justify-between">
-                    <TabsList>
-                      <TabsTrigger value={TAB_REQUEST}>{t("logs.detail.requestResponse.request")}</TabsTrigger>
-                      <TabsTrigger value={TAB_RESPONSE}>{t("logs.detail.requestResponse.response")}</TabsTrigger>
-                    </TabsList>
-                    <CopyButton
-                      getText={getCopyText}
-                      label={t("logs.detail.requestResponse.copyJson")}
-                      disabled={activeTab === TAB_RESPONSE && !hasResponse && !hasError}
-                    />
-                  </div>
-                  <TabsContent value={TAB_REQUEST}>
-                    <div style={{ paddingTop: SPACING_XLARGE, paddingBottom: SPACING_XLARGE }}>
-                      <JsonViewer data={getRawRequest()} mode="formatted" />
-                    </div>
-                  </TabsContent>
-                  <TabsContent value={TAB_RESPONSE}>
-                    <div style={{ paddingTop: SPACING_XLARGE, paddingBottom: SPACING_XLARGE }}>
-                      {hasResponse || hasError ? (
-                        <JsonViewer data={getFormattedResponse()} mode="formatted" />
-                      ) : (
-                        <div
-                          style={{
-                            textAlign: "center",
-                            padding: 20,
-                            color: "var(--color-muted-foreground)",
-                            fontStyle: "italic",
-                          }}
-                        >
-                          {t("logs.detail.requestResponse.responseUnavailable")}
-                        </div>
-                      )}
-                    </div>
-                  </TabsContent>
-                </Tabs>
-              </TabsContent>
+        <div className="flex w-full items-center justify-between">
+          <CollapsibleTrigger className="flex flex-1 items-center gap-3 px-4 py-3 text-left">
+            {open ? (
+              <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
+            ) : (
+              <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
+            )}
+            <h3 className="text-lg font-medium text-foreground" style={{ margin: 0 }}>
+              {t("logs.detail.requestResponse.title")}
+            </h3>
+          </CollapsibleTrigger>
+          <span className="mr-4 rounded-md bg-muted px-2 py-1 text-sm font-medium">{t("logs.detail.requestResponse.json")}</span>
+        </div>
+        <CollapsibleContent>
+          <Tabs
+            value={activeTab}
+            onValueChange={(key) => setActiveTab(key as typeof TAB_REQUEST | typeof TAB_RESPONSE)}
+          >
+            <div className="flex items-center justify-between">
+              <TabsList>
+                <TabsTrigger value={TAB_REQUEST}>{t("logs.detail.requestResponse.request")}</TabsTrigger>
+                <TabsTrigger value={TAB_RESPONSE}>{t("logs.detail.requestResponse.response")}</TabsTrigger>
+              </TabsList>
+              <CopyButton
+                getText={getCopyText}
+                label={t("logs.detail.requestResponse.copyJson")}
+                disabled={activeTab === TAB_RESPONSE && !hasResponse && !hasError}
+              />
             </div>
-          </CollapsibleContent>
-        </Tabs>
+            <TabsContent value={TAB_REQUEST}>
+              <div style={{ paddingTop: SPACING_XLARGE, paddingBottom: SPACING_XLARGE }}>
+                <JsonViewer data={getRawRequest()} mode="formatted" />
+              </div>
+            </TabsContent>
+            <TabsContent value={TAB_RESPONSE}>
+              <div style={{ paddingTop: SPACING_XLARGE, paddingBottom: SPACING_XLARGE }}>
+                {hasResponse || hasError ? (
+                  <JsonViewer data={getFormattedResponse()} mode="formatted" />
+                ) : (
+                  <div
+                    style={{
+                      textAlign: "center",
+                      padding: 20,
+                      color: "var(--color-muted-foreground)",
+                      fontStyle: "italic",
+                    }}
+                  >
+                    {t("logs.detail.requestResponse.responseUnavailable")}
+                  </div>
+                )}
+              </div>
+            </TabsContent>
+          </Tabs>
+        </CollapsibleContent>
       </Collapsible>
     </div>
   );

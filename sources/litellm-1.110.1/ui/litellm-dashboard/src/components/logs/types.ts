@@ -42,7 +42,7 @@ export type LogEntry = {
   cache_hit: string;
   cache_key?: string;
   request_tags?: Record<string, any>;
-  requester_ip_address?: string;
+  requester_ip_address?: string | null;
   messages: string | any[] | Record<string, any>;
   response: string | any[] | Record<string, any>;
   proxy_server_request?: string | any[] | Record<string, any>;

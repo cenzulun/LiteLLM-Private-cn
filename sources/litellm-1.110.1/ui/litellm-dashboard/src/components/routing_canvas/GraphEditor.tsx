@@ -6,7 +6,7 @@ import { Switch } from "@/components/ui/switch";
 import { Dialog, DialogTrigger, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import type { RoutingInstance } from "@/components/routing_monitor/types";
 import { formatNumber, strategies } from "@/components/routing_monitor/types";
-import { arrangeGraph, connectionError, defaultLayout, visibleNodePosition, type Graph, type GraphNode, type GraphEdge, type Position, type RouteSettings } from "./graph";
+import { anchorCenters, arrangeGraph, connectionError, displayLayout, joinsBalance, modelCardHeight, reachableModels, visibleNodePosition, type Graph, type GraphNode, type GraphEdge, type Position, type RouteSettings } from "./graph";
 
 type Gesture =
   | { type: "pan"; start: Position; client: Position }
@@ -29,6 +29,14 @@ const curve = (a: Position, b: Position) => {
   const bend = Math.max(70, Math.abs(b.x - a.x) / 2);
   return `M${a.x} ${a.y} C${a.x + bend} ${a.y}, ${b.x - bend} ${b.y}, ${b.x} ${b.y}`;
 };
+const publishedStyle = "border-emerald-200 bg-emerald-50 text-emerald-950 dark:border-emerald-800 dark:bg-emerald-950 dark:text-emerald-100";
+const failedStyle = "border-red-200 bg-red-50 text-red-950 dark:border-red-800 dark:bg-red-950 dark:text-red-100";
+
+function RouteWire({ d, arrow, active }: { d: string; arrow: string; active: boolean }) {
+  return <path d={d} fill="none" strokeWidth={2} markerEnd={`url(#${arrow})`}
+    className={active ? "route-wire-flow stroke-emerald-700 dark:stroke-emerald-400" : "stroke-slate-500"} />;
+}
+
 export default function GraphEditor({
   graph,
   change,
@@ -37,6 +45,8 @@ export default function GraphEditor({
   sessionAffinity = false,
   onBalanceChange,
   instances,
+  published,
+  runtimeStatus,
   models,
   kind = "fallback",
   nodeParameters = true,
@@ -51,6 +61,8 @@ export default function GraphEditor({
   sessionAffinity?: boolean;
   onBalanceChange?: (strategy: string, sessionAffinity: boolean) => void;
   instances: RoutingInstance[];
+  published: boolean;
+  runtimeStatus: string;
   models: string[];
   kind?: GraphEdge["kind"];
   nodeParameters?: boolean;
@@ -105,6 +117,28 @@ export default function GraphEditor({
   };
   const selectBalance = () => { setFrom('balance'); setError(''); setNotice('请选择一个模型节点，点击“接入此处”完成均衡连接。'); };
   const viewport = useRef<HTMLDivElement>(null);
+  const [nodeHeights, setNodeHeights] = useState<ReadonlyMap<string, number>>();
+  const nodeIds = graph.nodes.map((node) => node.id).join("\\n");
+  useEffect(() => {
+    const cards = viewport.current?.querySelectorAll<HTMLElement>("[data-route-model]");
+    if (!cards?.length || typeof ResizeObserver === "undefined") return;
+    const measure = () => setNodeHeights(new Map(Array.from(cards, (card) => [
+      card.dataset.routeModel!, card.offsetHeight,
+    ])));
+    const observer = new ResizeObserver(measure);
+    cards.forEach((card) => observer.observe(card));
+    measure();
+    return () => observer.disconnect();
+  }, [nodeIds]);
+  const [inView, setInView] = useState(false);
+  useEffect(() => {
+    const area = viewport.current;
+    if (!area || !published || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(([entry]) => setInView(entry.isIntersecting));
+    observer.observe(area);
+    return () => observer.disconnect();
+  }, [published]);
+
   useEffect(() => {
     const area = viewport.current;
     if (!area) return;
@@ -118,7 +152,11 @@ export default function GraphEditor({
     return () => area.removeEventListener('wheel', wheel);
   }, []);
   const gesture = useRef<Gesture | null>(null);
-  const layout = graph.layout ?? defaultLayout;
+  const layout = displayLayout(graph, nodeHeights);
+  const liveNodes = published ? reachableModels(graph) : new Set<string>();
+  const rowsByModel = Map.groupBy(instances, (row) => row.model);
+  const unavailable = (row: RoutingInstance) => ["unhealthy", "cooldown", "blocked"].includes(row.health);
+  const failedModels = new Set([...rowsByModel].filter(([, rows]) => rows.every(unavailable)).map(([model]) => model));
   const width = Math.max(
     1000,
     layout.entry.x + 180,
@@ -264,7 +302,7 @@ export default function GraphEditor({
     cancel();
     setError("");
   };
-  const nodeStyle = "absolute rounded-xl border bg-card focus-visible:outline-2 focus-visible:outline-ring";
+  const nodeStyle = "absolute rounded-xl border focus-visible:outline-2 focus-visible:outline-ring";
   const handleStyle =
     "absolute top-14 z-raised flex size-7 -translate-y-1/2 items-center justify-center rounded-full border-2 border-primary bg-background text-primary focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-40";
   return (
@@ -303,6 +341,9 @@ export default function GraphEditor({
           适应画布
         </Button>
       </div>
+      <p className="text-xs text-muted-foreground">
+        {runtimeStatus}{published && " · 动效表示线路已生效"}
+      </p>
       {notice && <p role="status" className="text-sm text-emerald-700">{notice}</p>}
       {error && (
         <p role="alert" className="text-sm text-destructive">
@@ -315,6 +356,7 @@ export default function GraphEditor({
         aria-label="路由画布"
         tabIndex={0}
         className="route-canvas relative h-[min(74vh,900px)] min-h-[600px] touch-none resize-y overflow-hidden rounded-xl border cursor-grab active:cursor-grabbing"
+        data-route-motion={inView ? "running" : "paused"}
         onPointerDown={beginPan}
         onPointerMove={pointerMove}
         onPointerUp={finish}
@@ -341,27 +383,23 @@ export default function GraphEditor({
           <svg className="pointer-events-none absolute inset-0" width={Math.max(width + 300, 3400)} height={Math.max(height + 300, 3400)} aria-hidden="true">
             <defs>
               <marker id={arrow} markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
-                <path d="M0,0 L8,4 L0,8" fill="#2563eb" />
+                <path d="M0,0 L8,4 L0,8" fill="context-stroke" />
               </marker>
             </defs>
-            <path
+            <RouteWire
               d={curve(
-                { x: layout.entry.x + 150, y: layout.entry.y + 40 },
-                { x: layout.balance.x, y: layout.balance.y + 45 },
+                { x: layout.entry.x + 150, y: layout.entry.y + anchorCenters.entry },
+                { x: layout.balance.x, y: layout.balance.y + anchorCenters.balance },
               )}
-              fill="none"
-              stroke="#2563eb"
-              strokeWidth={2}
-              markerEnd={`url(#${arrow})`}
+              arrow={arrow}
+              active={published}
             />
-            {graph.nodes.filter((node) => !node.mode || node.mode === 'balanced').map((node) => (
-              <path
+            {graph.nodes.filter(joinsBalance).map((node) => (
+              <RouteWire
                 key={node.id}
-                d={curve({ x: layout.balance.x + 175, y: layout.balance.y + 45 }, { x: node.x, y: node.y + 56 })}
-                fill="none"
-                stroke="#2563eb"
-                strokeWidth={2}
-                markerEnd={`url(#${arrow})`}
+                d={curve({ x: layout.balance.x + 175, y: layout.balance.y + anchorCenters.balance }, { x: node.x, y: node.y + 56 })}
+                arrow={arrow}
+                active={published && !failedModels.has(node.model)}
               />
             ))}
             {graph.edges.map((edge, index) => {
@@ -370,12 +408,10 @@ export default function GraphEditor({
               if (!source || !target) return null;
               return (
                 <g key={`${edge.source}-${edge.target}-${edge.kind}`}>
-                  <path
+                  <RouteWire
                     d={curve({ x: source.x + 240, y: source.y + 56 }, { x: target.x, y: target.y + 56 })}
-                    fill="none"
-                    stroke="#2563eb"
-                    strokeWidth={2}
-                    markerEnd={`url(#${arrow})`}
+                    arrow={arrow}
+                    active={liveNodes.has(source.id) && !failedModels.has(target.model)}
                   />
                   <text x={source.x + 245} y={source.y + 44} fill="var(--foreground)" fontSize={11}>
                     {edge.kind === "fallback" ? "备用 " : "超限备用 "}
@@ -405,25 +441,25 @@ export default function GraphEditor({
           </svg>
           <div
             data-route-node
-            className="absolute select-none rounded-xl bg-blue-700 p-4 text-white focus-visible:outline-2 focus-visible:outline-ring"
+            className={`absolute select-none rounded-xl border p-4 focus-visible:outline-2 focus-visible:outline-ring ${published ? publishedStyle : "border-blue-700 bg-blue-700 text-white"}`}
             aria-label="请求入口节点"
             tabIndex={editable ? 0 : -1}
-            style={{ left: layout.entry.x, top: layout.entry.y, width: 150 }}
+            style={{ left: layout.entry.x, top: layout.entry.y, width: 150, height: anchorCenters.entry * 2 }}
             onPointerDown={(event) => beginNode(event, "entry", layout.entry, true)}
             onKeyDown={(event) => moveKeyboard(event, "entry", layout.entry, true)}
           >
             <p className="font-semibold">请求入口</p>
-            <p className="mt-1 text-xs text-blue-100">接收线路调用</p>
+            <p className="mt-1 text-xs opacity-90">接收线路调用</p>
             <Button size="icon-sm" variant="ghost" className="absolute right-1 top-1" aria-label="配置请求入口"
               disabled={!settings} onPointerDown={(event) => event.stopPropagation()} onClick={() => setConfiguring("entry")}><Ellipsis /></Button>
 
           </div>
           <div
             data-route-node
-            className="absolute select-none rounded-xl border border-blue-200 bg-blue-50 p-4 text-blue-950 focus-visible:outline-2 focus-visible:outline-ring dark:border-blue-700 dark:bg-blue-950 dark:text-blue-100"
+            className={`absolute select-none rounded-xl border p-4 focus-visible:outline-2 focus-visible:outline-ring ${published ? publishedStyle : "border-blue-200 bg-blue-50 text-blue-950 dark:border-blue-700 dark:bg-blue-950 dark:text-blue-100"}`}
             aria-label="负载均衡节点"
             tabIndex={editable ? 0 : -1}
-            style={{ left: layout.balance.x, top: layout.balance.y, width: 175 }}
+            style={{ left: layout.balance.x, top: layout.balance.y, width: 175, height: anchorCenters.balance * 2 }}
             onPointerDown={(event) => beginNode(event, "balance", layout.balance, true)}
             onKeyDown={(event) => moveKeyboard(event, "balance", layout.balance, true)}
           >
@@ -437,16 +473,19 @@ export default function GraphEditor({
             <Button size="sm" variant="outline" className="mt-3 w-full" disabled={!editable} onPointerDown={(event) => event.stopPropagation()} onClick={selectBalance}>连接模型</Button>
           </div>
           {graph.nodes.map((node) => {
-            const rows = instances.filter((row) => row.model === node.model),
+            const rows = rowsByModel.get(node.model) ?? [],
               healthy = rows.filter((row) => row.health === "healthy").length;
+            const failed = rows.filter(unavailable).length;
+            const isLive = liveNodes.has(node.id);
+            const state = failedModels.has(node.model) ? "不可用" : failed ? "部分副本不可用" : healthy ? "健康" : "尚未探测";
             const completed = rows.reduce((sum, row) => sum + (row.local_activity?.completed ?? 0), 0),
               share = rows.reduce((sum, row) => sum + (row.traffic_share ?? 0), 0);
             return (
               <div
                 key={node.id}
                 data-route-node
-                className={`${nodeStyle} ${from === node.id ? "border-blue-600 ring-2 ring-blue-200" : "border-border"}`}
-                style={{ left: node.x, top: node.y, width: 240 }}
+                className={`${nodeStyle} ${isLive && failed ? failedStyle : isLive && healthy ? publishedStyle : "border-border bg-slate-50 dark:bg-slate-900"} ${from === node.id ? "ring-2 ring-blue-500" : ""}`}
+                style={{ left: node.x, top: node.y, width: 240, minHeight: modelCardHeight }}
                 tabIndex={editable ? 0 : -1}
                 aria-label={`模型节点 ${node.model}`}
                 data-route-model={node.id}
@@ -484,7 +523,7 @@ export default function GraphEditor({
                   <span className="size-2 rounded-full bg-primary" />
                 </button>
                 <div
-                  className={`flex select-none items-center justify-between gap-2 rounded-t-xl bg-muted px-3 py-2 ${editable ? "cursor-grab active:cursor-grabbing" : ""}`}
+                  className={`flex select-none items-center justify-between gap-2 rounded-t-xl bg-black/5 px-3 dark:bg-white/5 py-2 ${editable ? "cursor-grab active:cursor-grabbing" : ""}`}
                   aria-label={`拖动模型 ${node.model}`}
                   onPointerDown={(event) => beginNode(event, node.id, node)}
                 >
@@ -521,15 +560,15 @@ export default function GraphEditor({
                     setNotice('已断开均衡连接，节点保留在画布中。');
                   }}>断开均衡连接</Button>}
                   <p className="text-xs text-muted-foreground">
-                    {rows.length} 个副本 ·{" "}
-                    <span className={healthy ? "text-emerald-700 dark:text-emerald-400" : ""}>
-                      {healthy} 个已确认健康
-                    </span>
+                    {rows.length} 个副本 · {healthy} 个已确认健康
+                    {isLive && <span className="font-medium text-foreground"> · {state}</span>}
                   </p>
                   <p className="text-xs text-muted-foreground">
                     {rows.some((row) => row.traffic_share != null)
                       ? `观测流量占比 ${formatNumber(share)}%`
-                      : `已记录完成调用 ${completed} 次`}
+                      : rows.some((row) => row.local_activity)
+                        ? `已记录完成调用 ${completed} 次`
+                        : "暂无调用统计"}
                   </p>
                   <div className="flex justify-between gap-2">
                     <Button

@@ -31,6 +31,7 @@ class RouteSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
     routing_strategy: STRATEGIES = "latency-based-routing"
     session_affinity: StrictBool = False
+    global_route_name: str = Field(default=GLOBAL_ROUTE_ID, pattern=CALL_NAME)
     routing_strategy_args: dict[str, float | int] = Field(default_factory=dict)
     num_retries: StrictInt = Field(default=1, ge=0, le=10)
     timeout: StrictInt = Field(default=180, ge=1, le=3600)
@@ -41,6 +42,13 @@ class RouteSettings(BaseModel):
     enable_tag_filtering: StrictBool = False
     fallbacks: list[dict[str, list[str]]] = Field(default_factory=list, max_length=200)
     context_window_fallbacks: list[dict[str, list[str]]] = Field(default_factory=list, max_length=200)
+
+    @field_validator("global_route_name")
+    @classmethod
+    def valid_global_route_name(cls, name: str) -> str:
+        if name in {".", ".."} or name.startswith("canvas-"):
+            raise ValueError("全局线路调用名无效或已保留")
+        return name
 
     @field_validator("routing_strategy_args")
     @classmethod
@@ -117,14 +125,14 @@ class CanvasRuntimeLine(RoutingLine):
     entry_model: str
 
 
-def global_route_available(lines: list[RoutingLine], active: object | None) -> bool:
+def global_route_available(lines: list[RoutingLine], active: object | None, name: str = GLOBAL_ROUTE_ID) -> bool:
     from realai_private.deployment_visibility import visible_deployments
 
     used = {line.id for line in lines}
     if active is not None:
         used.update(row["model_name"] for row in visible_deployments(active.registry().deployments()))
         used.update(active.registry().aliases())
-    return GLOBAL_ROUTE_ID not in used
+    return name not in used
 
 
 def execution_lines(
@@ -133,9 +141,9 @@ def execution_lines(
     result = list(lines)
     if canvas is None or not canvas.entry_models():
         return result
-    if global_route_available(lines, active):
+    if global_route_available(lines, active, settings.global_route_name):
         result.append(RoutingLine(
-            id=GLOBAL_ROUTE_ID, name="全局模型路由", canvas=canvas, routing_strategy=settings.routing_strategy,
+            id=settings.global_route_name, name="全局模型路由", canvas=canvas, routing_strategy=settings.routing_strategy,
             session_affinity=settings.session_affinity,
         ))
     for model in canvas.entry_models():
@@ -302,6 +310,7 @@ def baseline_settings() -> RouteSettings:
 def line_settings(settings: RouteSettings, lines: list[RoutingLine]) -> dict[str, object]:
     values = settings.model_dump()
     values.pop("session_affinity")
+    values.pop("global_route_name")
     if settings.routing_strategy == "priority":
         values["routing_strategy"] = "simple-shuffle"
     elif settings.routing_strategy == "smart-load-balance":
@@ -571,8 +580,8 @@ def route_configuration_router():
         return {"revision": value["revision"] if value else 0, "yaml_text": yaml.safe_dump({"router_settings": settings.model_dump(), "routing_lines": [line.model_dump() for line in lines], "routing_canvas": value.get('canvas') if value else None}, allow_unicode=True, sort_keys=False),
                 "settings": settings.model_dump(), "canvas": value.get("canvas") if value else None,
                 "lines": [line.model_dump() for line in lines],
-                "global_route_id": GLOBAL_ROUTE_ID if canvas and canvas.entry_models()
-                and global_route_available(lines, runtime_settings()) else None,
+                "global_route_id": settings.global_route_name if canvas and canvas.entry_models()
+                and global_route_available(lines, runtime_settings(), settings.global_route_name) else None,
                 "source": "数据库在线配置" if value else "部署配置文件", "applied_revision": synchronizer.revision,
                 "sync_error": synchronizer.last_error, "previous_available": bool(value and value.get("previous")),
                 "line_rollback_ids": sorted(stored_line_history(value)),
@@ -606,6 +615,9 @@ def route_configuration_router():
             current = {item["id"]: item for item in (published.param_value if published else {}).get("lines", [])}
             if identifier != line.id and identifier not in current and identifier not in lines:
                 raise HTTPException(404, "待改名的线路已不存在，请刷新后重试")
+            settings = RouteSettings.model_validate((published.param_value if published else {}).get("settings", {}))
+            if line.id == settings.global_route_name:
+                raise HTTPException(422, "该调用名已被全局模型路由使用")
             if (identifier != line.id and line.id in current) or any(
                 key != identifier and (key == line.id or item["id"] == line.id) for key, item in lines.items()
             ):
@@ -642,9 +654,9 @@ def route_configuration_router():
         options = [{"id": line.id, "name": line.name} for line in lines]
         if not stored.get("canvas"):
             return {"lines": options}
-        if not RouteCanvas.model_validate(stored["canvas"]).entry_models() or not global_route_available(lines, runtime_settings()):
+        call_name = RouteSettings.model_validate(stored.get("settings", {})).global_route_name
+        if not RouteCanvas.model_validate(stored["canvas"]).entry_models() or not global_route_available(lines, runtime_settings(), call_name):
             return {"lines": options}
-        call_name = GLOBAL_ROUTE_ID
         if not user_api_key_has_admin_view(actor):
             from litellm.proxy import proxy_server
             from litellm.proxy.utils import get_available_models_for_user
@@ -664,10 +676,14 @@ def route_configuration_router():
 
     async def validate_publication(payload: RoutePublication, actor: Actor):
         require_admin(actor, write=True)
-        if payload.canvas and payload.canvas.entry_models() and not global_route_available(payload.lines, runtime_settings()):
-            raise HTTPException(422, f"全局线路调用名 {GLOBAL_ROUTE_ID} 已被占用，请修改重名的模型或独立线路。")
         try:
             settings = parse_document(payload.yaml_text)
+        except ValueError:
+            raise HTTPException(422, "配置校验失败，请检查字段、范围、备用模型和缩进。") from None
+        active = runtime_settings()
+        if (payload.canvas and payload.canvas.entry_models() or settings.global_route_name != GLOBAL_ROUTE_ID) and not global_route_available(payload.lines, active, settings.global_route_name):
+            raise HTTPException(422, f"全局线路调用名 {settings.global_route_name} 已被占用，请使用其他名称。")
+        try:
             check_models(settings, payload.lines)
             check_lines(payload.lines)
             validate_line_mappings(settings, payload.lines)
@@ -679,7 +695,9 @@ def route_configuration_router():
             names = {row["model_name"] for row in active.registry().deployments()} if active is not None else set()
             if any(node.model not in names for line in payload.lines for node in line.canvas.nodes):
                 raise ValueError("路由线路包含尚未接入的模型")
-            validate_runtime(settings, execution_lines(settings, payload.canvas, payload.lines, active))
+            runtime_lines = execution_lines(settings, payload.canvas, payload.lines, active)
+            check_lines([line for line in runtime_lines if not isinstance(line, CanvasRuntimeLine)])
+            validate_runtime(settings, runtime_lines)
         except Exception:
             raise HTTPException(422, "配置校验失败：请检查字段、范围、备用模型和缩进。仅支持页面列出的可热更新参数。") from None
         return {"valid": True, "settings": settings.model_dump(), "lines": [line.model_dump() for line in payload.lines],

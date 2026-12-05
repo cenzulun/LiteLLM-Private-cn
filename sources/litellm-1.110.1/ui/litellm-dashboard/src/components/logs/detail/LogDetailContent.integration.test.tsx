@@ -1,9 +1,16 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { GuardrailJumpLink, LogDetailContent } from "./LogDetailContent";
 import type { LogEntry } from "../types";
 import { toast } from "@/lib/toast";
+import i18n from "@/i18n/i18n";
+import en from "@/i18n/locales/en.json";
+
+beforeAll(async () => {
+  i18n.addResourceBundle("en", "translation", en);
+  await i18n.changeLanguage("en");
+});
 
 vi.mock("./sections/GuardrailViewer/GuardrailViewer", () => ({
   default: ({ data }: { data: unknown }) => <div data-testid="guardrail-viewer">{JSON.stringify(data)}</div>,
@@ -281,19 +288,15 @@ describe("LogDetailContent", () => {
     expect(screen.getByText("Loading request & response data...")).toBeInTheDocument();
   });
 
-  it("should switch the Request & Response body between the Pretty and JSON view modes", async () => {
+  it("opens the request and response directly in JSON format", async () => {
     const user = userEvent.setup();
     render(<LogDetailContent logEntry={createLogEntry()} />);
 
-    expect(screen.getByText("Request & Response")).toBeInTheDocument();
-    expect(screen.getByText("Pretty")).toBeInTheDocument();
-    expect(screen.getByText("JSON")).toBeInTheDocument();
-
-    await user.click(screen.getByText("JSON"));
-    expect(screen.getByRole("tab", { name: "Request" })).toBeInTheDocument();
-
-    await user.click(screen.getByText("Pretty"));
-    expect(screen.queryByRole("tab", { name: "Request" })).not.toBeInTheDocument();
+    expect(screen.getByText("JSON")).toBeVisible();
+    expect(screen.queryByRole("tab", { name: "Pretty" })).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Request", selected: true })).toBeVisible();
+    await user.click(screen.getByRole("tab", { name: "Response" }));
+    expect(screen.getByRole("tab", { name: "Response", selected: true })).toBeVisible();
   });
 
   it.each([
@@ -319,7 +322,6 @@ describe("LogDetailContent", () => {
     try {
       render(<LogDetailContent logEntry={log} />);
       if (section !== "Metadata") {
-        await user.click(screen.getByRole("tab", { name: "JSON", exact: true }));
         await user.click(screen.getByRole("tab", { name: section, exact: true }));
       }
       const label = section === "Metadata" ? "Copy Metadata" : "Copy JSON";
@@ -355,9 +357,8 @@ describe("LogDetailContent", () => {
       };
       render(<LogDetailContent logEntry={createLogEntry(logEntry)} />);
 
-      expect(screen.getByText("legacy classifier prompt")).toBeInTheDocument();
+      expect(screen.getByText(/legacy classifier prompt/)).toBeInTheDocument();
       expect(screen.queryByRole("region", { name: "Classifier input" })).not.toBeInTheDocument();
-      await user.click(screen.getByRole("tab", { name: "JSON", exact: true }));
       await user.click(screen.getByRole("button", { name: "Copy JSON", exact: true }));
       expect(await navigator.clipboard.readText()).toBe(
         JSON.stringify(shape === "messages only" ? messages : request, null, 2),
@@ -389,16 +390,6 @@ describe("LogDetailContent", () => {
     expect(screen.queryByText("Request & Response")).not.toBeInTheDocument();
   });
 
-  it("should display Request and Response tabs when JSON view is selected", async () => {
-    const user = userEvent.setup();
-    render(<LogDetailContent logEntry={createLogEntry()} />);
-
-    await user.click(screen.getByText("JSON"));
-
-    expect(screen.getByRole("tab", { name: "Request" })).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "Response" })).toBeInTheDocument();
-  });
-
   it("should display response not available message when no response and Response tab is selected", async () => {
     const user = userEvent.setup();
     render(
@@ -410,7 +401,6 @@ describe("LogDetailContent", () => {
       />,
     );
 
-    await user.click(screen.getByText("JSON"));
     await user.click(screen.getByRole("tab", { name: "Response" }));
 
     expect(screen.getByText("Response data not available")).toBeInTheDocument();

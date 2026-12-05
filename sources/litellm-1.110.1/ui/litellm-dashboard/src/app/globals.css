@@ -49,11 +49,27 @@
     outline-offset: 2px;
   }
   .route-canvas {
-    background-color: color-mix(in oklab, var(--background) 94%, #2563eb);
-    background-image: radial-gradient(var(--border) 1px, transparent 1px);
-    background-size: 20px 20px;
+    background-color: var(--background);
     touch-action: none;
   }
+  .route-wire-flow {
+    stroke-linecap: round;
+    stroke-dasharray: 8 10;
+    animation: route-wire-flow 1.2s linear infinite;
+  }
+  [data-route-motion="paused"] .route-wire-flow {
+    animation-play-state: paused;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .route-wire-flow {
+      animation: none;
+      stroke-dasharray: none;
+    }
+  }
+}
+
+@keyframes route-wire-flow {
+  to { stroke-dashoffset: -18; }
 }
 
 /* shadcn Base UI primitives reference these variants; upstream omits them (shadcn-ui/ui#9196) */

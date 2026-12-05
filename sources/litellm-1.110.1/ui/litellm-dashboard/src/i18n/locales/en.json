@@ -14883,7 +14883,7 @@
         "duration": "Duration (s)",
         "milliseconds": "{{value}}ms",
         "ttft": "TTFT (s)",
-        "teamName": "Team Name",
+        "clientIp": "Client IP",
         "keyHash": "Key Hash",
         "keyAlias": "Key Alias",
         "model": "Model",

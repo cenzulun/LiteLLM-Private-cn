@@ -239,6 +239,13 @@ class PrivateDeploymentMiddleware:
                     (key, value) for key, value in scope.get("headers", [])
                     if key.lower() != b"content-length"
                 ] + [(b"content-length", str(len(raw)).encode("ascii"))]}
+            from realai_private.deployment_visibility import published_line_model
+            from realai_private.route_config import runtime_settings
+
+            model_name = payload.get("model_name")
+            if isinstance(model_name, str) and published_line_model(model_name, runtime_settings()):
+                await JSONResponse({"error": {"message": "该模型名已被发布的路由线路使用"}}, status_code=400)(scope, receive, send)
+                return
             error: Final = await asyncio.to_thread(model_write_error, payload, creating=path == "/model/new")
             if error:
                 await JSONResponse({"error": {"message": error}}, status_code=400)(scope, receive, send)

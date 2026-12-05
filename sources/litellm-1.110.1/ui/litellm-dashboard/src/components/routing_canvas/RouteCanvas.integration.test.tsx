@@ -15,6 +15,7 @@ beforeEach(() => {
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const path = String(input);
+      if (path.includes("/routing-monitor/dashboard")) return Response.json({ instances: [] });
       if (path.includes("/direct/deployments"))
         return Response.json({
           deployments: [
@@ -63,7 +64,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 const globalRow = () => within(screen.getByRole("row", { name: "全局模型路由" }));
-const lineRow = (name: string) => within(screen.getByText(name, { exact: true, selector: "td" }).closest("tr")!);
+const lineRow = (name: string) => within(screen.getByRole("button", { name, exact: true }).closest("tr")!);
 const editNew = (name: string, id: string, models: string[]) => {
   fireEvent.click(screen.getByRole("button", { name: "新建线路" }));
   const editor = within(screen.getByRole("dialog", { name: "新建线路" }));
@@ -84,6 +85,19 @@ const publishRow = async (row: ReturnType<typeof within>) => {
 };
 
 describe("路由画布执行配置", () => {
+  it("全局调用名可以保存到草稿并使用行内操作发布", async () => {
+    renderWithProviders(<RouteCanvas accessToken="test" userRole="Admin" />);
+    await screen.findByRole("heading", { name: "全局模型路由 · 画布编排" });
+    fireEvent.click(globalRow().getByRole("button", { name: "编辑全局模型路由" }));
+    const dialog = within(screen.getByRole("dialog", { name: "编辑全局模型路由" }));
+    fireEvent.change(dialog.getByLabelText("线路调用名"), { target: { value: "Qwen.Global-v2" } });
+    fireEvent.click(dialog.getByRole("button", { name: "保存" }));
+    expect(globalRow().getByText("Qwen.Global-v2")).toBeVisible();
+    expect(published).toHaveLength(0);
+    await publishRow(globalRow());
+    expect(JSON.parse(published[0].yaml_text).router_settings.global_route_name).toBe("Qwen.Global-v2");
+  });
+
   it("新建弹窗需要至少一个均衡节点，取消不会新增线路", async () => {
     renderWithProviders(<RouteCanvas accessToken="test" userRole="Admin" />);
     await screen.findByLabelText("路由画布");
@@ -181,10 +195,16 @@ describe("路由画布执行配置", () => {
     await saveDraft(editor);
     expect(published).toHaveLength(0);
     const row = lineRow("Qwen 专用线路");
-    expect(row.getAllByRole("button").map((button) => button.textContent)).toEqual(
+    expect(row.getByRole("button", { name: "Qwen 专用线路", pressed: true })).toBeVisible();
+    expect(row.getAllByRole("button").slice(1).map((button) => button.textContent)).toEqual(
       ["编辑", "校验编排", "发布并生效", "回退上一版", "删除"],
     );
     await publishRow(row);
+    expect(screen.getByRole("heading", { name: "Qwen 专用线路 · 画布编排" })).toBeVisible();
+    fireEvent.click(globalRow().getByRole("button", { name: "全局模型路由", exact: true }));
+    expect(screen.getByRole("heading", { name: "全局模型路由 · 画布编排" })).toBeVisible();
+    fireEvent.click(row.getByText("Qwen3.5-Special", { selector: "td" }));
+    expect(screen.getByRole("heading", { name: "Qwen 专用线路 · 画布编排" })).toBeVisible();
     expect(published[0].lines).toEqual([
       expect.objectContaining({
         id: "Qwen3.5-Special",
@@ -246,7 +266,7 @@ describe("路由画布执行配置", () => {
     await screen.findByLabelText("路由画布");
     await saveDraft(editNew("往返编辑线路", "round-trip", ["Qwen"]));
     await publishRow(lineRow("往返编辑线路"));
-    await screen.findByText("往返编辑线路", { exact: true, selector: "td" });
+    await screen.findByRole("button", { name: "往返编辑线路", exact: true });
     fireEvent.click(screen.getByRole("tab", { name: "高级配置文件编辑" }));
     const document = JSON.parse((screen.getByLabelText("路由配置片段") as HTMLTextAreaElement).value);
     expect(document.routing_lines[0].id).toBe("round-trip");
@@ -254,7 +274,8 @@ describe("路由画布执行配置", () => {
     document.router_settings.timeout = 123;
     fireEvent.change(screen.getByLabelText("路由配置片段"), { target: { value: JSON.stringify(document) } });
     fireEvent.click(screen.getByRole("tab", { name: "画布编排" }));
-    expect(await screen.findByText("代码修改线路")).toBeVisible();
+    expect(await screen.findByRole("button", { name: "代码修改线路", exact: true })).toBeVisible();
+    fireEvent.click(globalRow().getByRole("button", { name: "全局模型路由", exact: true }));
     fireEvent.click(screen.getByRole("button", { name: "配置请求入口" }));
     expect(screen.getByLabelText("请求超时（秒）")).toHaveValue(123);
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "保存节点配置" }));

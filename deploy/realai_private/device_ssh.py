@@ -32,16 +32,17 @@ def parse_ascend(text):
     card = None
     for line in text.splitlines():
         cells = [cell.strip() for cell in line.strip().strip('|').split('|')]
-        if len(cells) < 4:
+        if len(cells) < 3:
             continue
         header = re.fullmatch(r'(\d+)\s+\S.*', cells[0])
+        chip = re.fullmatch(r'(\d+)(?:\s+(?:\d+|-|N/A))?', cells[0])
         if header and re.fullmatch(r'[A-Za-z][A-Za-z -]*', cells[1]):
             power, temperature, *_ = cells[2].split() + [None, None]
             card = header[1], cells[1], power, temperature
-        elif card and re.fullmatch(r'\d+', cells[0]) and re.fullmatch(r'[\da-fA-F:.]+', cells[1]):
-            memory = re.search(r'(\d+)\s*/\s*(\d+)\s*$', ' '.join(cells[3:]))
+        elif card and chip and re.fullmatch(r'[\da-fA-F:.]+', cells[1]):
+            memory = re.search(r'(\d+)\s*/\s*(\d+)\s*$', ' '.join(cells[2:]))
             core = cells[2].split()
-            sample(rows, card[0], cells[0], utilization=core[0] if core else None,
+            sample(rows, card[0], chip[1], utilization=core[0] if core else None,
                    hbm_used_memory=memory[1] if memory else None, hbm_total_memory=memory[2] if memory else None,
                    health_status=0 if card[1].lower() == 'ok' else 1, power=card[2], temperature=card[3])
     return rows

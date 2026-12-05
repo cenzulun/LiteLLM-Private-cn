@@ -5,15 +5,18 @@ import { getProxyBaseUrl } from "@/components/networking";
 import { createApiClient } from "@/lib/http/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { isProxyAdminRole } from "@/utils/roles";
-import type { RoutingInstance } from "@/components/routing_monitor/types";
-import { strategies } from "@/components/routing_monitor/types";
+import type { RoutingDashboard } from "@/components/routing_monitor/types";
+import { formatTime, strategies } from "@/components/routing_monitor/types";
 import GraphEditor from "./GraphEditor";
 import ConnectionControls from "./ConnectionControls";
 import PressureRouting from "./PressureRouting";
 import {
   compileGraph,
   defaults,
+  defaultGlobalRouteName,
+  validRouteName,
   graphFromSettings,
   globalSettings,
   nextNodePosition,
@@ -28,11 +31,9 @@ type Draft = { graph: Graph; settings: RouteSettings; revision: number };
 export default function RouteCanvas({
   accessToken,
   userRole,
-  instances = [],
 }: {
   accessToken: string | null;
   userRole: string;
-  instances?: RoutingInstance[];
 }) {
   const editable = isProxyAdminRole(userRole);
   const cache = useQueryClient();
@@ -45,6 +46,8 @@ export default function RouteCanvas({
   const [lineForm, setLineForm] = useState<{ line: RoutingLine; original: string | null } | null>(null);
   const [selectedLine, setSelectedLine] = useState<string | null>(null);
   const [lineError, setLineError] = useState("");
+  const [globalNameInput, setGlobalNameInput] = useState<string | null>(null);
+  const [globalNameError, setGlobalNameError] = useState("");
   const tableRegion = useRef<HTMLDivElement>(null);
   const [kind, setKind] = useState<GraphEdge["kind"]>("fallback");
   const [editor, setEditor] = useState<"canvas" | "code">("canvas");
@@ -68,6 +71,21 @@ export default function RouteCanvas({
     retry: 1,
   };
   const deployments = useQuery(deploymentOptions);
+  const runtime = useQuery({
+    queryKey: ["routing-dashboard", accessToken, 60, "", ""],
+    enabled: Boolean(accessToken && editor === "canvas"),
+    queryFn: () => client.get<RoutingDashboard>("/private/routing-monitor/dashboard", {
+      accessToken, query: { minutes: 60, model: "", deployment: "" },
+    }),
+    refetchInterval: 15_000,
+    retry: false,
+  });
+  const instances = runtime.isError ? [] : runtime.data?.instances ?? [];
+  const runtimeStatus = runtime.isError
+    ? "运行数据更新失败"
+    : runtime.data?.generated_at
+      ? `运行数据截至 ${formatTime(runtime.data.generated_at)} · 每 15 秒更新 · 调用统计为最近 60 分钟`
+      : "正在读取运行数据…";
   const savedDrafts = useQuery({
     queryKey: ["private-routing-drafts", accessToken],
     enabled: Boolean(accessToken),
@@ -84,6 +102,7 @@ export default function RouteCanvas({
   const lineInEditor = lineForm?.line ?? displayedLines.find((line) => line.id === selectedLine);
   const models = [...new Set(deployments.data?.deployments.map((item) => item.model) ?? [])];
   const settings = draft?.settings ?? configuration.data?.settings ?? defaults;
+  const globalName = settings.global_route_name ?? defaultGlobalRouteName;
   const storedGraph = draft?.graph ?? configuration.data?.canvas;
   const graph = storedGraph ?? graphFromSettings(globalSettings(settings, lines), models);
   const revision = draft?.revision ?? configuration.data?.revision ?? 0;
@@ -94,6 +113,11 @@ export default function RouteCanvas({
       : { revision, yaml_text: JSON.stringify({ router_settings: compiled }, null, 2), canvas: graph, lines };
   const stamp = JSON.stringify(body);
   const publishedLines = configuration.data?.lines ?? [];
+  const applied = configuration.data != null &&
+    configuration.data.revision === configuration.data.applied_revision && !configuration.data.sync_error;
+  const publishedGlobal = Boolean(applied && configuration.data?.global_route_id && !draft);
+  const publishedLine = applied && !lineForm && lineInEditor != null &&
+    publishedLines.some((line) => line === lineInEditor);
   const rowBody = (id: string | null, remove = false) => {
     const global = id === null;
     const committedSettings = configuration.data?.settings ?? defaults;
@@ -149,7 +173,7 @@ export default function RouteCanvas({
             await client.delete(`/private/routing/drafts/${encodeURIComponent(row)}`, { accessToken });
           }
         }
-        setSelectedLine(null);
+        setSelectedLine(remove || row == null ? null : row);
         await cache.invalidateQueries({
           predicate: (query) =>
             ["online-routing-configuration", "private-routing", "private-routing-lines", "routing-dashboard", "private-routing-drafts"].includes(
@@ -221,6 +245,25 @@ export default function RouteCanvas({
       setBusy(false);
     }
   };
+  const saveGlobalName = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!editable || globalNameInput === null) return;
+    const name = globalNameInput.trim();
+    if (!validRouteName(name)) {
+      setGlobalNameError("调用名支持 1 至 64 个大小写字母、数字、点、短横线或下划线。");
+      return;
+    }
+    if (models.includes(name) || displayedLines.some((line) => line.id === name)) {
+      setGlobalNameError("该调用名已被模型或其他线路使用。");
+      return;
+    }
+    if (name !== globalName) {
+      change({ settings: { ...settings, global_route_name: name } });
+      setFailed(false);
+      setMessage("调用名已保存到当前草稿，请校验并发布。");
+    }
+    setGlobalNameInput(null);
+  };
   const beginLine = (line?: RoutingLine) => {
     setLineError("");
     setMessage("");
@@ -246,7 +289,7 @@ export default function RouteCanvas({
     event.preventDefault();
     if (!lineForm) return;
     const line = { ...lineForm.line, id: lineForm.line.id.trim(), name: lineForm.line.name.trim() };
-    if (!line.name || !/^[A-Za-z0-9_.-]{1,64}$/.test(line.id) || [".", "..", "global-model-route"].includes(line.id) || line.id.startsWith("canvas-")) {
+    if (!line.name || !validRouteName(line.id) || [globalName, defaultGlobalRouteName].includes(line.id)) {
       setLineError("请填写名称及有效调用名。调用名支持大小写字母、数字、点、短横线和下划线。");
       return;
     }
@@ -303,7 +346,7 @@ export default function RouteCanvas({
     return <>
       <Button size="sm" variant="outline" disabled={disabled} onClick={() => void publish("preview", row)}>校验编排</Button>
       <Button size="sm" disabled={disabled || validated !== payload} onClick={() => void publish("publish", row)}>发布并生效</Button>
-      <Button size="sm" variant="outline" disabled={disabled || !configuration.data?.line_rollback_ids?.includes(row ?? "global-model-route")}
+      <Button size="sm" variant="outline" disabled={disabled || !configuration.data?.line_rollback_ids?.includes(row ?? defaultGlobalRouteName)}
         onClick={() => {
           if (window.confirm("回退这条线路到上次发布的版本？")) void publish("rollback", row);
         }}>回退上一版</Button>
@@ -357,21 +400,30 @@ export default function RouteCanvas({
           <table className="w-full text-left text-sm" aria-label="路由线路列表">
             <thead className="bg-muted"><tr>{["线路名称", "调用名", "负载均衡策略", "模型节点", "操作"].map((label) => <th key={label} className="p-2 font-medium">{label}</th>)}</tr></thead>
             <tbody>
-              <tr className="border-b" aria-label="全局模型路由">
-                <td className="p-2 font-medium">全局模型路由<span className="ml-2 text-xs text-muted-foreground">{configuration.data?.canvas && !draft ? '已发布' : '待发布'}</span></td>
-                <td className="p-2 font-mono text-xs">{configuration.data?.global_route_id ?? "发布后显示"}</td>
+              <tr className={`cursor-pointer border-b ${!lineInEditor ? "bg-accent" : "hover:bg-muted/50"}`}
+                aria-label="全局模型路由"
+                onClick={(event) => { if (!(event.target as Element).closest("button")) setSelectedLine(null); }}>
+                <td className="p-2 font-medium">
+                  <button type="button" aria-pressed={!lineInEditor} className="text-left hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+                    onClick={() => setSelectedLine(null)}>全局模型路由</button><span className="ml-2 text-xs text-muted-foreground">{configuration.data?.canvas && !draft ? '已发布' : '待发布'}</span></td>
+                <td className="p-2 font-mono text-xs">{globalName}</td>
                 <td className="p-2">{strategies[settings.routing_strategy] ?? settings.routing_strategy}</td>
                 <td className="p-2">{graph.nodes.length}</td>
                 <td className="p-2"><div className="flex flex-wrap gap-1">
-                  <Button size="sm" variant="outline" aria-label="编辑全局模型路由" disabled={busy} onClick={() => {
+                  <Button size="sm" variant="outline" aria-label="编辑全局模型路由" disabled={!editable || busy || !configuration.data || !deployments.data} onClick={() => {
                     setSelectedLine(null);
+                    setGlobalNameError("");
+                    setGlobalNameInput(globalName);
                   }}>编辑</Button>
                   {rowActions(null)}
                 </div></td>
               </tr>
               {displayedLines.map((line) => (
-                <tr key={line.id} className="border-b">
-                  <td className="p-2 font-medium">{line.name}
+                <tr key={line.id} className={`cursor-pointer border-b ${line.id === selectedLine ? "bg-accent" : "hover:bg-muted/50"}`}
+                  onClick={(event) => { if (!(event.target as Element).closest("button")) setSelectedLine(line.id); }}>
+                  <td className="p-2 font-medium"><button type="button" aria-pressed={line.id === selectedLine}
+                    className="text-left hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+                    onClick={() => setSelectedLine(line.id)}>{line.name}</button>
                     {savedDrafts.data?.lines.some((draft) => draft.id === line.id) && <span className="ml-2 text-xs text-muted-foreground">待发布</span>}
                   </td>
                   <td className="p-2 font-mono text-xs">{line.id}</td>
@@ -431,6 +483,8 @@ export default function RouteCanvas({
               sessionAffinity={lineInEditor.session_affinity}
               onBalanceChange={(routing_strategy, session_affinity) => updateLine({ routing_strategy, session_affinity })}
               instances={instances}
+              published={publishedLine}
+              runtimeStatus={runtimeStatus}
               models={models}
               kind={kind}
               nodeParameters
@@ -441,6 +495,25 @@ export default function RouteCanvas({
           </div>
         )}
       </section>}
+      <Dialog open={globalNameInput !== null} onOpenChange={(open) => { if (!open) setGlobalNameInput(null); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>编辑全局模型路由</DialogTitle>
+            <DialogDescription>保存后在全局模型路由行校验并发布。改名生效后，业务请求与密钥授权需改用新调用名。</DialogDescription>
+          </DialogHeader>
+          <form onSubmit={saveGlobalName} className="space-y-4">
+            <label className="grid gap-2 text-sm">线路调用名
+              <Input required maxLength={64} value={globalNameInput ?? ""}
+                onChange={(event) => { setGlobalNameInput(event.target.value); setGlobalNameError(""); }} />
+            </label>
+            {globalNameError && <p role="alert" className="text-sm text-destructive">{globalNameError}</p>}
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="outline" onClick={() => setGlobalNameInput(null)}>取消</Button>
+              <Button type="submit">保存</Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
       {message && (
         <p
           role={failed ? "alert" : "status"}
@@ -485,12 +558,14 @@ export default function RouteCanvas({
             )}
             {editor === "canvas" && !lineInEditor && (
               <div className="min-w-0 space-y-4">
+                <h3 className="text-sm font-semibold">全局模型路由 · 画布编排</h3>
                 <GraphEditor graph={graph} change={(value) => change({ graph: value })}
                   editable={editable && !busy} strategy={settings.routing_strategy}
                   sessionAffinity={settings.session_affinity}
                   onBalanceChange={(routing_strategy, session_affinity) => change({ settings: { ...settings, routing_strategy, session_affinity } })}
                   settings={settings} onSettingsChange={(value) => change({ settings: value })}
-                  instances={instances} models={models} kind={kind} onKindChange={setKind} />
+                  instances={instances} published={publishedGlobal} runtimeStatus={runtimeStatus}
+                  models={models} kind={kind} onKindChange={setKind} />
                 <ConnectionControls graph={graph} change={(value) => change({ graph: value })} editable={editable && !busy} kind={kind} setKind={setKind} hideKind />
                 <div className="flex flex-wrap items-start justify-between gap-4 border-t pt-4">
                   <PressureRouting accessToken={accessToken} editable={editable && !busy} strategy={configuration.data?.settings?.routing_strategy ?? defaults.routing_strategy} />

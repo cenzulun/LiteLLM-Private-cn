@@ -279,11 +279,11 @@ export const getRequestLogsTableColumns = (
     },
   },
   {
-    id: "team_alias",
-    header: t("logs.request.columns.teamName"),
+    accessorKey: "requester_ip_address",
+    header: t("logs.request.columns.clientIp"),
     size: 150,
     enableSorting: false,
-    cell: ({ row }) => <TruncatedText value={readMetaString(row.original.metadata, "user_api_key_team_alias")} />,
+    cell: ({ row }) => <TruncatedText value={row.original.requester_ip_address ?? undefined} />,
   },
   {
     id: "key_hash",

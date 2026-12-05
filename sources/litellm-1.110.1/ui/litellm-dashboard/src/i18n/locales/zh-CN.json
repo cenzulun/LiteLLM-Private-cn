@@ -14406,8 +14406,7 @@
       },
       "requestResponse": {
         "title": "请求回复( R)",
-        "pretty": "漂亮,你喜欢吗?",
-        "json": "贾森",
+        "json": "Json",
         "request": "请求",
         "response": "回应",
         "copyJson": "复制结构化数据",
@@ -14935,7 +14934,7 @@
         "duration": "请求耗时（秒）",
         "milliseconds": "{{value}} 毫秒",
         "ttft": "首Token时延（秒）",
-        "teamName": "团队名称",
+        "clientIp": "客户端IP",
         "keyHash": "密钥摘要",
         "keyAlias": "密钥别名",
         "model": "模型",

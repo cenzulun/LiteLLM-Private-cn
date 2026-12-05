@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { arrangeGraph, compileGraph, connectionError, defaults, graphFromSettings, nextNodePosition, visibleNodePosition } from "./graph";
+import { anchorCenters, arrangeGraph, compileGraph, connectionError, defaults, displayLayout, graphFromSettings, modelCardHeight, nextNodePosition, visibleNodePosition } from "./graph";
 describe("路由画布编译", () => {
   it('新增节点不会遮挡已经移动过的入口或负载均衡节点', () => {
     const layout = { entry: { x: 800, y: 600 }, balance: { x: 1100, y: 600 } };
@@ -29,6 +29,19 @@ describe("路由画布编译", () => {
     expect(byName.Qwen.x).toBe(byName.DeepSeek.x);
     expect(byName.GLM.x).toBeGreaterThan(byName.Qwen.x);
     expect(byName.Kimi.x).toBeGreaterThan(byName.GLM.x);
+  });
+  it("已保存画布的第一级和第二级在全部直连模型间居中", () => {
+    const graph = graphFromSettings(defaults, ["Qwen", "GLM", "Kimi"]);
+    const layout = displayLayout(graph);
+    const middle = (graph.nodes[0].y + graph.nodes[2].y + modelCardHeight) / 2;
+    expect(layout.entry.y + anchorCenters.entry).toBe(middle);
+    expect(layout.balance.y + anchorCenters.balance).toBe(middle);
+    const custom = { ...layout, entry: { ...layout.entry, y: 200 } };
+    const stored = { ...graph, layout: custom, nodes: graph.nodes.map((node, index) => ({ ...node, x: node.x + index })) };
+    expect(displayLayout(stored, new Map([[stored.nodes[2].id, modelCardHeight + 20]]))).toEqual({
+      entry: { x: custom.entry.x, y: middle + 10 - anchorCenters.entry },
+      balance: { x: custom.balance.x, y: middle + 10 - anchorCenters.balance },
+    });
   });
   it("移除中间节点后新增位置不会覆盖已有节点", () => {
     const original=graphFromSettings(defaults,["Qwen","GLM","Kimi"]);

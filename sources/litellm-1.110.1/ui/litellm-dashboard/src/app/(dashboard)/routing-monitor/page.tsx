@@ -82,7 +82,7 @@ export default function RoutingMonitor() {
   const minutes = Number(filter.range);
   const dashboard = useQuery({
     queryKey: ["routing-dashboard", accessToken, minutes, filter.model, filter.deployment],
-    enabled: Boolean(accessToken && isAuthorized),
+    enabled: Boolean(accessToken && isAuthorized && filter.view === "observe"),
     queryFn: () =>
       client.get<RoutingDashboard>("/private/routing-monitor/dashboard", {
         accessToken,
@@ -152,7 +152,6 @@ export default function RoutingMonitor() {
           <RouteCanvas
             accessToken={accessToken}
             userRole={isViewOnly ? "Admin Viewer" : userRole}
-            instances={data?.instances ?? []}
           />
         </TabsContent>
         <TabsContent value="observe" className="space-y-6 pt-4">

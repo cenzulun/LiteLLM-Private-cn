@@ -3,7 +3,7 @@ import unittest
 
 import asyncssh
 
-from realai_private.device_ssh import collect_ssh
+from realai_private.device_ssh import collect_ssh, parse_ascend
 
 
 ASCEND = """| NPU     Name              | Health  | Power(W)   Temp(C)  | Hugepages-Usage(page) |
@@ -11,6 +11,28 @@ ASCEND = """| NPU     Name              | Health  | Power(W)   Temp(C)  | Hugepa
 | 0                         | 0000:c1:00.0 | 70           | 123 / 512 | 3420 / 65536 |
 """
 GPU = '0, 34, 1024, 24576, 56, 118.5\n1, 66, 2048, 24576, 58, [N/A]\n'
+
+
+class AscendOutputTests(unittest.TestCase):
+    def test_chip_and_device_share_a_column_and_metrics_are_grouped(self):
+        output = """+----------------------------------------------------------------------------------+
+| npu-smi 25.5.0                     Version: 25.5.0                               |
++----------------------------------------------------------------------------------+
+| NPU    Name    | Health        | Power(W)  Temp(C)  Hugepages-Usage(page)          |
+| Chip   Device  | Bus-Id        | Aicore(%) Memory-Usage(MB) HBM-Usage(MB)          |
++----------------------------------------------------------------------------------+
+| 4      910B3   | OK            | 102.4     57       0 / 0                        |
+| 0      14      | 0000:c1:00.0  | 70        123 / 512 3420 / 65536                 |
+| 1      15      | 0000:c2:00.0  | 38        200 / 512 5000 / 65536                 |
++----------------------------------------------------------------------------------+"""
+        readings = {
+            (row['labels']['npu_id'], row['labels']['chip_id'], row['name']): row['value']
+            for row in parse_ascend(output)
+        }
+        self.assertEqual(readings[('4', '0', 'npu_chip_info_utilization')], 70)
+        self.assertEqual(readings[('4', '0', 'npu_chip_info_hbm_used_memory')], 3420)
+        self.assertEqual(readings[('4', '1', 'npu_chip_info_hbm_total_memory')], 65536)
+        self.assertEqual(readings[('4', '1', 'npu_chip_info_temperature')], 57)
 
 
 class PasswordServer(asyncssh.SSHServer):

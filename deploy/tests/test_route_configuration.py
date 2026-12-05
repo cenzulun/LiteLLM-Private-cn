@@ -122,6 +122,32 @@ class RouteConfigurationTests(unittest.TestCase):
         self.assertIsNotNone(self.router.registry().routing_group(old_id))
         self.assertIsNone(self.router.registry().routing_group(new_id))
 
+    def test_global_call_name_is_published_and_restored_with_canvas(self):
+        canvas = {"nodes": [{"id": "qwen", "model": "Qwen-Test", "x": 450, "y": 80}], "edges": []}
+        first = self.client.put("/private/routing/configuration", json={**self.payload(), "canvas": canvas})
+        self.assertEqual(first.status_code, 200, first.text)
+        name = "Qwen.Global-v2"
+        candidate = {**self.payload(revision=1, global_route_name=name), "canvas": canvas}
+        preview = self.client.post("/private/routing/preview", json=candidate)
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertIsNone(self.router.registry().routing_group(name))
+        collision = self.client.post("/private/routing/preview", json={
+            **self.payload(revision=1, global_route_name="Qwen-Test"), "canvas": canvas})
+        self.assertEqual(collision.status_code, 422, collision.text)
+        published = self.client.put("/private/routing/configuration", json=candidate)
+        self.assertEqual(published.status_code, 200, published.text)
+        self.assertFalse(published.json()["sync_error"])
+        self.assertEqual(self.client.get("/private/routing/configuration").json()["global_route_id"], name)
+        self.assertEqual(self.client.get("/private/routing/lines").json()["lines"][0]["id"], name)
+        self.assertIsNone(self.router.registry().routing_group("global-model-route"))
+        self.assertEqual(self.router.registry().routing_group(name).models, [f"{name}__qwen"])
+        answer = asyncio.run(self.router.acompletion(model=name, messages=[{"role": "user", "content": "test"}]))
+        self.assertEqual(answer.choices[0].message.content, "line-selected")
+        restored = self.client.post("/private/routing/line-rollback", json={"revision": 2})
+        self.assertEqual(restored.status_code, 200, restored.text)
+        self.assertIsNone(self.router.registry().routing_group(name))
+        self.assertIsNotNone(self.router.registry().routing_group("global-model-route"))
+
     def test_canvas_saved_and_restored_with_revision(self):
         payload = self.payload()
         payload["canvas"] = {"nodes": [{"id": "qwen", "model": "Qwen-Test", "x": 450, "y": 80}], "edges": []}

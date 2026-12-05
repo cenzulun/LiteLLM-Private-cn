@@ -16,6 +16,40 @@ export type GraphEdge = { source: string; target: string; kind: "fallback" | "co
 export type Position = { x: number; y: number };
 export const defaultLayout = { entry: { x: 25, y: 65 }, balance: { x: 230, y: 60 } };
 export type Graph = { nodes: GraphNode[]; edges: GraphEdge[]; layout?: typeof defaultLayout | null };
+export const anchorCenters = { entry: 40, balance: 64 };
+export const modelCardHeight = 240;
+export const joinsBalance = (node: GraphNode) => !node.mode || node.mode === "balanced";
+
+export function displayLayout(graph: Graph, heights?: ReadonlyMap<string, number>): typeof defaultLayout {
+  const layout = graph.layout ?? defaultLayout;
+  const connected = graph.nodes.filter(joinsBalance);
+  if (connected.length < 2) return layout;
+
+  const top = Math.min(...connected.map((node) => node.y));
+  const bottom = Math.max(...connected.map((node) => node.y + (heights?.get(node.id) ?? modelCardHeight)));
+  const center = (top + bottom) / 2;
+  return {
+    entry: { ...layout.entry, y: center - anchorCenters.entry },
+    balance: { ...layout.balance, y: center - anchorCenters.balance },
+  };
+}
+
+export function reachableModels(graph: Graph): Set<string> {
+  const reachable = new Set<string>();
+  const targets = new Map<string, string[]>();
+  for (const { source, target } of graph.edges) {
+    const downstream = targets.get(source) ?? [];
+    downstream.push(target);
+    targets.set(source, downstream);
+  }
+  const connected = graph.nodes.filter(joinsBalance).map((node) => node.id);
+  for (const id of connected) {
+    if (reachable.has(id)) continue;
+    reachable.add(id);
+    connected.push(...(targets.get(id) ?? []));
+  }
+  return reachable;
+}
 export function arrangeGraph(graph: Graph, sizes: { width: number; height: number }[] = []): Graph {
   const column = Math.max(320, ...sizes.map((size) => size.width + 80));
   const levels = new Map(graph.nodes.map((node) => [node.id, 0]));
@@ -30,11 +64,16 @@ export function arrangeGraph(graph: Graph, sizes: { width: number; height: numbe
   const offsets = new Map<number, number>();
   return { ...graph, layout: defaultLayout, nodes: graph.nodes.map((node, index) => {
     const level = levels.get(node.id) ?? 0, y = offsets.get(level) ?? 40;
-    offsets.set(level, y + Math.max(240, sizes[index]?.height ?? 240) + 72);
+    offsets.set(level, y + Math.max(modelCardHeight, sizes[index]?.height ?? modelCardHeight) + 72);
     return { ...node, x: 500 + level * column, y };
   }) };
 }
+export const defaultGlobalRouteName = "global-model-route";
+export const validRouteName = (name: string) => /^[A-Za-z0-9_.-]{1,64}$/.test(name) &&
+  name !== "." && name !== ".." && !name.startsWith("canvas-");
+
 export type RouteSettings = {
+  global_route_name?: string;
   routing_strategy: string;
   session_affinity?: boolean;
   routing_strategy_args: Record<string, number>;
@@ -88,7 +127,7 @@ export function nextNodePosition(graph: Graph) {
   return { x: 500, y: Math.max(40, ...graph.nodes.map((node) => node.y)) + 320 };
 }
 export function visibleNodePosition(graph: Graph, center: Position): Position {
-  const anchors = Object.values(graph.layout ?? defaultLayout);
+  const anchors = Object.values(displayLayout(graph));
   for (let index = 0; index < 200; index++) {
     const x = Math.max(0, center.x + ((index % 3) - 1) * 320);
     const y = Math.max(0, center.y + Math.floor(index / 3) * 400);
